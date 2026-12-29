@@ -4,6 +4,17 @@ A three-node key-value store in C++20, with Raft implemented from scratch. The g
 
 **Status** — Initial project setup. The first milestone is to run three local processes over gRPC, elect a leader, terminate it, and observe the remaining pair elect a replacement.
 
+## Engineering journal
+
+| Document | Contents |
+| --- | --- |
+| [Architecture](ARCHITECTURE.md) | Components and interactions |
+| [Design decisions](DESIGN_DECISIONS.md) | Alternatives, trade-offs and open questions |
+| [Failures](FAILURES.md) | Reproductions, causes, fixes and regression tests |
+| [Testing](TESTING.md) | Election checklist and partition scenario |
+| [Benchmarks](BENCHMARKS.md) | Measurement methods and results |
+| [Limitations](LIMITATIONS.md) | Current capabilities and release boundaries |
+
 ## Planned design
 
 Each server will keep an in-memory key-value map and persist its current term, vote, and Raft log. Clients and servers will communicate over gRPC using Protocol Buffers.
