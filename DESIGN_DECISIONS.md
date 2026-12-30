@@ -32,6 +32,12 @@ The [configuration loader](src/cluster_config.cpp) requires IDs 1, 2 and 3 with 
 
 The leader will send heartbeats every 75 ms. Each follower or candidate will draw a fresh election timeout uniformly from 150–300 ms on each reset. Randomizing helps break repeated split votes. A restarted node starts as a follower with a fresh deadline because a deadline saved before the crash could already have expired.
 
+## Periodic ticks for Raft timers
+
+Each node will receive periodic ticks from a local timer. A follower or candidate will count ticks toward its randomized election timeout. A valid leader heartbeat or a granted vote resets that count. This lets the node handle time and peer messages as events without reading the clock itself.
+
+The [current node](src/raft_node.cpp) still uses clock deadlines. The tick interval and how to count a partial interval after a reset remain open. A coarse tick can cause an early election if the first tick arrives just after a reset.
+
 ## Reads and writes share the log
 
 A disconnected leader may still believe it leads an older term. A local read could miss a write the connected majority already acknowledged. Ordering GET and PUT through the log lets both use the same commitment rule. Each read adds network traffic and grows the log.
