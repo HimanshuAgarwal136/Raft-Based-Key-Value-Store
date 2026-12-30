@@ -6,6 +6,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(tomlplusplus CONFIG REQUIRED)
+find_package(SQLite3 3.37 REQUIRED)
+
+add_library(raft_store src/raft_store.cpp)
+target_include_directories(raft_store PUBLIC src)
+target_link_libraries(raft_store PUBLIC SQLite::SQLite3)
 
 add_library(cluster_config src/cluster_config.cpp)
 target_include_directories(cluster_config PUBLIC src)

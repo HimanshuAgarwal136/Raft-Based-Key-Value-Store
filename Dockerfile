@@ -1,12 +1,12 @@
 FROM debian:trixie-slim AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    cmake g++ ninja-build libtomlplusplus-dev \
+    cmake g++ ninja-build libtomlplusplus-dev libsqlite3-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /project
 COPY CMakeLists.txt ./
 COPY src/ src/
 RUN cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-    && cmake --build build --target raft_config_check
+    && cmake --build build --target raft_config_check raft_store
 
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends libtomlplusplus3t64 \
