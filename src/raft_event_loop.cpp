@@ -2,27 +2,11 @@
 
 #include "raft_node.hpp"
 
+#include <chrono>
 #include <stdexcept>
 #include <utility>
 
-RaftEventLoop::RaftEventLoop(RaftNode& node, std::size_t tickCapacity)
-    : node(node), tickCapacity(tickCapacity) {
-    if (tickCapacity == 0) {
-        throw std::invalid_argument("The tick buffer must hold at least one tick");
-    }
-}
-
-bool RaftEventLoop::tryPostTick() {
-    {
-        std::lock_guard lock(mutex);
-        if (stopped || pendingTicks == tickCapacity) {
-            return false;
-        }
-        ++pendingTicks;
-    }
-    workAvailable.notify_one();
-    return true;
-}
+RaftEventLoop::RaftEventLoop(RaftNode& node) : node(node) {}
 
 bool RaftEventLoop::handOffPeerEvent(PeerEvent event) {
     if (!event) {
@@ -46,17 +30,22 @@ bool RaftEventLoop::handOffPeerEvent(PeerEvent event) {
 }
 
 void RaftEventLoop::run() {
+    using Clock = std::chrono::steady_clock;
+    auto nextTick = Clock::now() + RaftNode::tickInterval;
     std::bernoulli_distribution chooseTick(0.5);
     while (true) {
         std::unique_lock lock(mutex);
-        workAvailable.wait(lock, [&] { return stopped || pendingTicks > 0 || offeredPeerEvent; });
+        workAvailable.wait_until(lock, nextTick, [&] { return stopped || offeredPeerEvent; });
         if (stopped) {
             return;
         }
 
+        const auto now = Clock::now();
         PeerEvent event;
-        if (pendingTicks > 0 && (!offeredPeerEvent || chooseTick(randomEngine))) {
-            --pendingTicks;
+        if (now >= nextTick && (!offeredPeerEvent || chooseTick(randomEngine))) {
+            // Deliver one overdue tick and keep the original cadence after a stall.
+            const auto missedIntervals = (now - nextTick) / RaftNode::tickInterval;
+            nextTick += (missedIntervals + 1) * RaftNode::tickInterval;
         } else {
             event = std::move(*offeredPeerEvent);
             offeredPeerEvent = nullptr;

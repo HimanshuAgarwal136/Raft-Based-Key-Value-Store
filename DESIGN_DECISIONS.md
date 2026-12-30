@@ -38,7 +38,7 @@ The candidate starts a new term when it begins the election. Once it wins a majo
 
 ## Periodic ticks for Raft timers
 
-Each call to [`RaftNode::tick()`](src/raft_node.cpp) represents 100 ms. The [cluster configuration](raft.toml) uses a heartbeat every tick and an election threshold of 10 through 19 ticks (1,000–1,900 ms). These match [etcd's default timing](https://github.com/etcd-io/etcd/blob/v3.7.5/server/embed/config.go#L486-L487) and [Raft's randomized threshold](https://github.com/etcd-io/raft/blob/v3.7.0/raft.go#L1934-L1943). At this cadence the planned timer schedules 10 ticks per second, down from 200. The longer timeout gives a busy follower more time to hear from its leader and delays failover when the leader dies.
+Each call to [`RaftNode::tick()`](src/raft_node.cpp) represents 100 ms. The [cluster configuration](raft.toml) uses a heartbeat every tick and an election threshold of 10 through 19 ticks (1,000–1,900 ms). These match [etcd's default timing](https://github.com/etcd-io/etcd/blob/v3.7.5/server/embed/config.go#L486-L487) and [Raft's randomized threshold](https://github.com/etcd-io/raft/blob/v3.7.0/raft.go#L1934-L1943). With timely dispatch, the loop processes 10 ticks per second. The longer timeout gives a busy follower more time to hear from its leader and delays failover when the leader dies.
 
 A candidate can accumulate ticks while waiting for votes. On winning, it resets the election counter to zero once. The leader branch of `tick()` returns before that counter can advance. Only the heartbeat counter advances while the node leads. It resets after each round of sends to both peers.
 
@@ -58,9 +58,9 @@ The [Raft event loop](src/raft_event_loop.cpp) owns each node's timing, role, te
 
 ## Separate tick and peer inputs
 
-The loop will use a timed condition-variable wait for the next 100 ms deadline. A network worker can wake it early for a peer message. Processing a peer message leaves the periodic schedule in place so a continuous stream of traffic cannot keep pushing the next tick into the future.
+The loop uses `std::chrono::steady_clock` to set the first deadline one [tick interval](src/raft_node.hpp) after `run()` starts. A timed condition-variable wait lets a network worker wake it early for a peer message. Processing a message preserves the deadline so a continuous stream of traffic cannot keep pushing the next tick into the future.
 
-While SQLite blocks the loop, time passes without generating a backlog of ticks. This avoids replaying old intervals immediately after accepting a fresh heartbeat. A stalled follower may take longer to detect a failed leader. The exact rule for resuming after a missed deadline remains open.
+After a stall, the loop delivers one overdue tick and skips to the first future deadline on the original schedule. For example, if the next tick was due at 100 ms and a SQLite write finishes at 450 ms, the loop delivers one tick and schedules the next for 500 ms. This avoids replaying a backlog immediately after a fresh heartbeat. A stalled follower may take longer to detect a failed leader.
 
 Pending vote requests, heartbeats and replies stay in the network layer. A worker offers one event and waits for the loop to take it. This keeps the peer backlog in one place and avoids maintaining a second synchronized FIFO inside Raft.
 
