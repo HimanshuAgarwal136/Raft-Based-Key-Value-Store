@@ -33,6 +33,7 @@ private:
     void resetElectionTimer(int elapsedTicks);
     void startElection();
     void becomeLeader();
+    void sendHeartbeats();
     void becomeFollower(std::int64_t term);
 
     RaftStore& store;
@@ -46,4 +47,6 @@ private:
     std::uniform_int_distribution<std::chrono::milliseconds::rep> electionTimeoutMs;
     std::int64_t electionElapsedTicks = 0;
     std::int64_t electionTimeoutTicks = 0;
+    std::int64_t heartbeatElapsedTicks = 0;
+    const std::int64_t heartbeatIntervalTicks;
 };

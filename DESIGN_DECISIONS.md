@@ -34,11 +34,13 @@ Each follower or candidate will draw a fresh election timeout uniformly from 150
 
 ## First heartbeat after election
 
-The candidate starts a new term when it begins the election. Once it wins a majority, it becomes leader in that same term and immediately calls `sendAppendEntries` for each peer, as specified in [Raft Figure 2, Leaders](https://raft.github.io/raft.pdf#page=4). The [Stage 1 request](src/append_entries.hpp) carries only the leader ID and term because all logs are empty. The [configured 75 ms interval](raft.toml) applies to subsequent idle heartbeats. Periodic sends, network delivery and processing replies at the leader are pending.
+The candidate starts a new term when it begins the election. Once it wins a majority, it becomes leader in that same term and immediately calls `sendAppendEntries` for each peer, as specified in [Raft Figure 2, Leaders](https://raft.github.io/raft.pdf#page=4). The [Stage 1 request](src/append_entries.hpp) carries only the leader ID and term because all logs are empty. Network delivery and processing heartbeat replies at the leader are pending.
 
 ## Periodic ticks for Raft timers
 
 Each call to [`RaftNode::tick()`](src/raft_node.cpp) represents 5 ms. The node rounds each randomized timeout up to whole ticks. The configured 150–300 ms range gives 30–60 ticks. Only the timer needs to read the clock.
+
+Leaders advance a separate heartbeat counter. This keeps the fixed heartbeat interval independent of the randomized election timeout. At the [configured 75 ms interval](raft.toml), the leader starts another round every 15 ticks. After calling `sendAppendEntries` for both peers, the leader sets both elapsed counters to zero. The first and subsequent rounds share this reset. Only the heartbeat counter advances while the node leads.
 
 The counter starts at zero on startup and when a tick triggers an election. A vote grant or an accepted heartbeat resets it to -1 because either can fall between ticks. The next tick brings the counter to zero. With evenly spaced ticks, this avoids counting a partial interval as a full one at the cost of up to 5 ms of extra waiting.
 

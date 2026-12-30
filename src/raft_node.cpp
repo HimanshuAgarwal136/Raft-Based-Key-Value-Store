@@ -6,9 +6,17 @@
 #include <limits>
 #include <stdexcept>
 
+namespace {
+std::int64_t ticksFor(std::chrono::milliseconds duration) {
+    // Round positive durations up to a whole number of ticks.
+    return 1 + (duration.count() - 1) / RaftNode::tickInterval.count();
+}
+} // namespace
+
 RaftNode::RaftNode(int id, RaftStore& store, const ClusterConfig& config, PeerClient& peers)
     : store(store), peers(peers), id(id), state(store.loadElectionState()),
-      electionTimeoutMs(config.electionTimeoutMin.count(), config.electionTimeoutMax.count()) {
+      electionTimeoutMs(config.electionTimeoutMin.count(), config.electionTimeoutMax.count()),
+      heartbeatIntervalTicks(ticksFor(config.heartbeatInterval)) {
     for (const auto& node : config.nodes) {
         if (node.id != id) {
             peerIds.push_back(node.id);
@@ -19,13 +27,16 @@ RaftNode::RaftNode(int id, RaftStore& store, const ClusterConfig& config, PeerCl
 
 void RaftNode::resetElectionTimer(int elapsedTicks) {
     electionElapsedTicks = elapsedTicks;
-    const auto timeoutMs = electionTimeoutMs(randomEngine);
-    // Round positive durations up to a whole number of ticks.
-    electionTimeoutTicks = 1 + (timeoutMs - 1) / tickInterval.count();
+    const auto timeout = std::chrono::milliseconds{electionTimeoutMs(randomEngine)};
+    electionTimeoutTicks = ticksFor(timeout);
 }
 
 void RaftNode::tick() {
     if (role == Role::Leader) {
+        ++heartbeatElapsedTicks;
+        if (heartbeatElapsedTicks >= heartbeatIntervalTicks) {
+            sendHeartbeats();
+        }
         return;
     }
 
@@ -109,10 +120,16 @@ void RaftNode::handleRequestVoteReply(int peerId, const RequestVoteReply& reply)
 
 void RaftNode::becomeLeader() {
     role = Role::Leader;
+    sendHeartbeats();
+}
+
+void RaftNode::sendHeartbeats() {
     const AppendEntriesRequest heartbeat{id, state.currentTerm};
     for (int peerId : peerIds) {
         peers.sendAppendEntries(peerId, heartbeat);
     }
+    heartbeatElapsedTicks = 0;
+    electionElapsedTicks = 0;
 }
 
 void RaftNode::becomeFollower(std::int64_t term) {
