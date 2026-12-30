@@ -21,5 +21,7 @@ public:
     void saveElectionState(const ElectionState& state);
 
 private:
+    void saveElectionStateOnce(const ElectionState& state);
+
     std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db{nullptr, sqlite3_close};
 };

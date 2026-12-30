@@ -60,6 +60,14 @@ ElectionState RaftStore::loadElectionState() const {
 }
 
 void RaftStore::saveElectionState(const ElectionState& state) {
+    try {
+        saveElectionStateOnce(state);
+    } catch (const std::runtime_error&) {
+        saveElectionStateOnce(state);
+    }
+}
+
+void RaftStore::saveElectionStateOnce(const ElectionState& state) {
     // One UPDATE commits the term and vote together. Only a new term frees a cast vote.
     auto update = prepare(db.get(), R"sql(
         UPDATE election_state SET current_term = ?1, voted_for = ?2

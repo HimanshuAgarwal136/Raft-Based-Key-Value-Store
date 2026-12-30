@@ -20,11 +20,9 @@ Each node will use SQLite at `/var/lib/raft/raft.db`. SQLite runs inside the nod
 
 ## Election write failures
 
-A transient storage error can clear while the node is still running. If saving the term and vote fails with a transient error, the node will retry the same write once. While the save is unresolved, it must withhold the vote reply and avoid processing other Raft events against stale state.
+The [store](src/raft_store.cpp) retries a failed election save once immediately with the same term and vote. Each attempt prepares a fresh statement. This gives a temporary failure a chance to clear without classifying SQLite errors. A permanent error or a conflicting vote also incurs a second attempt. The conditional update enforces the voting rules on both attempts.
 
-If the retry fails or the initial error is permanent, the affected server will log the error and exit without replying. The remaining two servers can still form a majority. Compose leaves the failed node down until a manual restart.
-
-The retry delay and eligible SQLite errors are still open. The current store throws on failure. Retry and server shutdown handling are pending.
+If the second attempt fails, the store propagates the error. The planned server will withhold the reply while saving, serialize other Raft events behind the write, and log the error and exit on final failure. Compose leaves the failed node down until a manual restart.
 
 ## Shared configuration at startup
 
