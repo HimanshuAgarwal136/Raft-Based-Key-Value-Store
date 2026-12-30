@@ -37,9 +37,10 @@ All scenarios are planned. Checked items will link to reproducible tests and obs
 
 ## Vote recovery
 
-**Storage verified.** The [store test](tests/raft_store_test.cpp) saved term 5 and a vote for node 1 in a temporary database. It closed the connection and opened the same file in a second `RaftStore` within the same process. Both values matched. To repeat the check after building, run `ctest --test-dir build -R '^raft_store$' --output-on-failure`.
+SQLite preserves committed changes in the database file. A restart also exercises how the process locates and loads that file. Record two observations separately.
 
-**Voting pending.** Once the vote handler exists, restart the node with its original volume and verify that it rejects a different candidate in the same term.
+1. **Storage:** Reopen the same database in a new process and compare the recovered term and vote with the saved pair.
+2. **Voting:** Restart the node with its original volume. Verify that it rejects a different candidate in that term after recovering its vote.
 
 ## Partition trace
 
