@@ -2,8 +2,8 @@
 
 #include "cluster_config.hpp"
 
-RaftNode::RaftNode(int id, RaftStore& store, const ClusterConfig& config)
-    : store(store), id(id), state(store.loadElectionState()),
+RaftNode::RaftNode(int id, RaftStore& store, const ClusterConfig& config, PeerClient& peers)
+    : store(store), peers(peers), id(id), state(store.loadElectionState()),
       electionTimeout(config.electionTimeoutMin.count(), config.electionTimeoutMax.count()) {
     resetElectionDeadline();
 }

@@ -1,9 +1,9 @@
 #pragma once
 
+#include "peer_client.hpp"
 #include "raft_store.hpp"
 
 #include <chrono>
-#include <cstdint>
 #include <random>
 #include <unordered_set>
 
@@ -15,19 +15,9 @@ enum class Role {
     Leader
 };
 
-struct RequestVoteRequest {
-    int candidateId;
-    std::int64_t term;
-};
-
-struct RequestVoteReply {
-    std::int64_t term;
-    bool voteGranted;
-};
-
 class RaftNode {
 public:
-    explicit RaftNode(int id, RaftStore& store, const ClusterConfig& config);
+    explicit RaftNode(int id, RaftStore& store, const ClusterConfig& config, PeerClient& peers);
 
     // Serialize calls with other node events. A storage error must stop the server.
     RequestVoteReply handleRequestVote(const RequestVoteRequest& request);
@@ -36,6 +26,7 @@ private:
     void resetElectionDeadline();
 
     RaftStore& store;
+    PeerClient& peers;
     int id;
     Role role = Role::Follower;
     ElectionState state;

@@ -4,13 +4,19 @@
 
 Three independent C++20 processes will each own a Raft log, persistent term and vote, and an in-memory key-value map. The leader will replicate GET and PUT operations over gRPC. Each replica will apply committed operations in log order to reconstruct the same map.
 
+## Outgoing vote requests
+
+The server will own one [PeerClient](src/peer_client.hpp) and pass it to the node by reference. The client and store must both outlive the node. The node will choose the recipients and call `sendRequestVote` once per peer after saving its term and self-vote. Each call takes a copy of the request so the send can outlive the call.
+
+The client must return without waiting for a reply so an unavailable peer cannot delay the request to the other peer. Replies will arrive as separate events. The interface and constructor are in place. Election startup and the gRPC implementation are pending.
+
 ## Stage 1 election state
 
 Each server will own one [RaftNode](src/raft_node.hpp). Its role defaults to follower. The node keeps election and heartbeat deadlines in memory. During a campaign, `votesReceived` tracks voter IDs so duplicate replies count once. This set is separate from `votedFor`, which records the node's own vote.
 
 Each node must retain its highest observed term (`currentTerm`) and the candidate it voted for in that term (`votedFor`, empty until it votes). Remembering both prevents a restarted node from voting for two different candidates in one term.
 
-The server owns the store and must keep it alive for the lifetime of the node. The [RaftNode constructor](src/raft_node.cpp) keeps a reference to the store, loads the term and vote together, and draws the first election timeout from the configured range. If loading fails, construction fails.
+The [RaftNode constructor](src/raft_node.cpp) keeps a reference to the server's store, loads the term and vote together, and draws the first election timeout from the configured range. If loading fails, construction fails.
 
 The local `handleRequestVote` method rejects older terms and conflicting votes in the current term. A higher term makes the node step down to follower and clear the votes it collected. The node saves a new term and vote together before granting the request. A repeated request from the same candidate in the same term receives another grant without a database write. Each grant resets the election deadline. A rejected request leaves the deadline alone.
 
