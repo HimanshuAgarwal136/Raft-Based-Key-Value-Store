@@ -6,9 +6,9 @@ Three independent C++20 processes will each own a Raft log, persistent term and 
 
 ## Dispatching events
 
-The server will call [`RaftEventLoop::run()`](src/raft_event_loop.cpp) on one thread per node. The timer and network workers share a mutex with the loop to signal [ready inputs](DESIGN_DECISIONS.md#separate-tick-and-peer-inputs). The loop takes one event and releases the mutex before calling `RaftNode::tick()` or the peer handler. Workers can offer new work while SQLite saves a vote.
+Each node will run [`RaftEventLoop::run()`](src/raft_event_loop.cpp) on one thread. That thread will track the next 100 ms deadline, call `RaftNode::tick()`, handle peer messages and write election state through `RaftStore`. It will wait on a condition variable until the deadline, a network handoff or shutdown. [Timing and handoff decisions](DESIGN_DECISIONS.md#separate-tick-and-peer-inputs) · [Implementation status](LIMITATIONS.md)
 
-For example, a network worker can offer a vote request through `handOffPeerEvent()`. Once the loop takes the handler, the worker can collect the next message. The handler must own its request and call `RaftNode::handleRequestVote()` on the loop thread. It can start sending the reply once the node returns its decision.
+The loop releases the mutex before running a handler, so a network worker can offer a message during a SQLite write. For example, a worker can offer a vote request through `handOffPeerEvent()`. Once the loop takes the handler, the worker can collect the next message. The handler must own its request and call `RaftNode::handleRequestVote()` on the loop thread. It can start sending the reply once the node returns its decision.
 
 `stop()` wakes the loop and waiting network workers. Any handler already selected can finish. If a handler throws, the loop stops and propagates the exception to the server. The server must join the workers before destroying the loop.
 

@@ -54,12 +54,14 @@ The first release will focus on reproducible correctness tests for the three-nod
 
 ## One Raft event loop per node
 
-One [Raft event loop](src/raft_event_loop.cpp) handles inputs one at a time and owns access to the election counter, role, term and votes. A slow storage call on the loop can delay both ticks and messages. The server still needs to connect the timer thread and networking workers to the loop.
+The [Raft event loop](src/raft_event_loop.cpp) owns each node's timing, role, term and votes. It handles one event at a time and calls SQLite synchronously. This keeps the vote decision and its durable write together. A slow write delays both messages and ticks.
 
 ## Separate tick and peer inputs
 
-The planned timer will produce a tick every 100 ms. The loop counts pending ticks because each tick carries the same information. The caller supplies the capacity. `tryPostTick()` returns false when the buffer fills or the loop stops. The server's capacity and policy for late or refused ticks remain open.
+The loop will use a timed condition-variable wait for the next 100 ms deadline. A network worker can wake it early for a peer message. Processing a peer message leaves the periodic schedule in place so a continuous stream of traffic cannot keep pushing the next tick into the future.
+
+While SQLite blocks the loop, time passes without generating a backlog of ticks. This avoids replaying old intervals immediately after accepting a fresh heartbeat. A stalled follower may take longer to detect a failed leader. The exact rule for resuming after a missed deadline remains open.
 
 Pending vote requests, heartbeats and replies stay in the network layer. A worker offers one event and waits for the loop to take it. This keeps the peer backlog in one place and avoids maintaining a second synchronized FIFO inside Raft.
 
-The loop waits on a condition variable when both inputs are empty. When both are ready, it chooses either input with equal probability. A heartbeat can reach the node before earlier ticks drain, and a tick can trigger an election even when a heartbeat arrived first.
+When the deadline is due and a peer message is ready, the loop chooses either input with equal probability. A heartbeat can reset the election counter first, or the tick can trigger an election first.
