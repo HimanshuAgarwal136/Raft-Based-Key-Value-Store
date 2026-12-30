@@ -1,5 +1,23 @@
 # Testing
 
+## Configuration loader
+
+Run `ctest --test-dir build -V` after [building](README.md#local-setup). The [configuration suite](tests/cluster_config_test.cpp) uses temporary files. It checks one valid configuration with reordered IDs and custom durations, then checks 32 invalid inputs. These cover missing files, malformed TOML, missing or mistyped fields, node membership, duplicate and empty addresses, and timing bounds.
+
+Both Debug and Release builds passed all 33 cases locally. The suite runs in one process.
+
+## Node configuration check
+
+The [three-node check](README.md#three-node-configuration-check) passed with a rootless Docker engine. All three containers read the shared configuration and printed the same addresses as the host runs. Before cleanup, `docker compose ps -a` showed exit code 0 for each service.
+
+| Service | Reported address | Exit code |
+| --- | --- | --- |
+| node1 | `node1:50051` | 0 |
+| node2 | `node2:50052` | 0 |
+| node3 | `node3:50053` | 0 |
+
+The checker exits after selecting an address. Service discovery and RPC delivery still need a process-level demonstration.
+
 ## Election checklist
 
 All scenarios are planned. Checked items will link to reproducible tests and observed results.
@@ -15,7 +33,7 @@ All scenarios are planned. Checked items will link to reproducible tests and obs
 - [ ] Deliver a stale heartbeat and verify rejection without postponing the election deadline.
 - [ ] Isolate the leader and observe the connected pair elect a replacement.
 - [ ] Heal the partition and verify the former leader steps down when it learns the higher term.
-- [ ] Restart a node after it grants a vote and verify it refuses a different candidate in the same term. Record whether the restart used simulated storage or disk. Repeat with a real process restart in Stage 4.
+- [ ] Restart a node after it grants a vote and verify it refuses a different candidate in the same term. Reuse the node's original volume and record its recovered term and vote.
 
 ## Partition trace
 

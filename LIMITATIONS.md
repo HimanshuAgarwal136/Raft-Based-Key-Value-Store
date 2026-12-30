@@ -1,6 +1,6 @@
 # Limitations
 
-Only the build configuration exists. Elections, storage, networking and client operations still need implementation and validation.
+The configuration library passed its [validation tests](TESTING.md#configuration-loader). All three [Compose services](TESTING.md#node-configuration-check) loaded their configuration and exited successfully. The checker opens no sockets. Peer communication, elections, log storage and client operations remain unimplemented.
 
 ## First release
 
@@ -9,4 +9,4 @@ Only the build configuration exists. Elections, storage, networking and client o
 - A lost PUT reply can leave the client uncertain whether the write committed. Automatic retries and request deduplication are deferred together.
 - Both GET and PUT require log replication. An isolated server cannot complete either operation alone.
 
-Early election experiments with simulated storage can exercise voting decisions across a simulated restart. Process crash recovery requires separate evidence with durable state.
+The SQLite election store compiles and links. The one-shot configuration checker does not access the database. Saving and recovering election state on disk and voting across a real process restart still need verification.
