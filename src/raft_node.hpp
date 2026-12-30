@@ -3,6 +3,7 @@
 #include "raft_store.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <unordered_set>
 
 enum class Role {
@@ -11,9 +12,21 @@ enum class Role {
     Leader
 };
 
+struct RequestVoteRequest {
+    int candidateId;
+    std::int64_t term;
+};
+
+struct RequestVoteReply {
+    std::int64_t term;
+    bool voteGranted;
+};
+
 class RaftNode {
 public:
     explicit RaftNode(int id, RaftStore& store);
+
+    RequestVoteReply handleRequestVote(const RequestVoteRequest& request);
 
 private:
     RaftStore& store;
