@@ -10,7 +10,7 @@ The server will own one [PeerClient](src/peer_client.hpp) and pass it to the nod
 
 [`RaftNode`](src/raft_node.cpp) chooses the recipients and calls `sendRequestVote` once per peer. Keeping the loop in the node lets it send the same vote request to both peers today and choose different log entries for each peer during replication.
 
-`PeerClient` takes a copy of each request and must return without waiting for a reply so a slow peer cannot delay the next send. The planned gRPC client will manage connections and timeouts and queue each result with its peer ID. The event loop will pass vote replies to `RaftNode::handleRequestVoteReply`.
+`PeerClient` takes a copy of each request and must return without waiting for a reply so a slow peer cannot delay the next send. The planned gRPC client will manage connections and timeouts. Pending replies will wait in the network layer until [handoff to the event loop](DESIGN_DECISIONS.md#separate-tick-and-peer-inputs). The loop will pass each vote reply and its peer ID to `RaftNode::handleRequestVoteReply`.
 
 ## Counting votes and becoming leader
 
