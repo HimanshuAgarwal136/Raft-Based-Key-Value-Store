@@ -54,10 +54,12 @@ The first release will focus on reproducible correctness tests for the three-nod
 
 ## One Raft event loop per node
 
-A separate timer thread will deliver ticks to the node. Networking workers will deliver peer messages. One Raft event loop will handle these inputs one at a time and own the election counter, role, term and votes. A slow storage call on the loop can delay both ticks and messages.
+One [Raft event loop](src/raft_event_loop.cpp) handles inputs one at a time and owns access to the election counter, role, term and votes. A slow storage call on the loop can delay both ticks and messages. The server still needs to connect the timer thread and networking workers to the loop.
 
 ## Separate tick and peer inputs
 
-The timer will produce a tick every 100 ms. Pending vote requests, heartbeats and replies will wait in the network layer. A network worker will hand one message at a time to the Raft loop. This keeps the peer backlog in one place and avoids maintaining a second synchronized FIFO inside Raft.
+The planned timer will produce a tick every 100 ms. The loop counts pending ticks because each tick carries the same information. The caller supplies the capacity. `tryPostTick()` returns false when the buffer fills or the loop stops. The server's capacity and policy for late or refused ticks remain open.
 
-The loop will wait on a condition variable when both inputs are empty. When both are ready, it will choose either input with equal probability. A heartbeat can reach the node before earlier ticks drain, and a tick can trigger an election even when a heartbeat arrived first. The loop will release the lock before calling a Raft handler.
+Pending vote requests, heartbeats and replies stay in the network layer. A worker offers one event and waits for the loop to take it. This keeps the peer backlog in one place and avoids maintaining a second synchronized FIFO inside Raft.
+
+The loop waits on a condition variable when both inputs are empty. When both are ready, it chooses either input with equal probability. A heartbeat can reach the node before earlier ticks drain, and a tick can trigger an election even when a heartbeat arrived first.

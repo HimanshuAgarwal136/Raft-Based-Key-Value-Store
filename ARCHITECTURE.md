@@ -4,6 +4,14 @@
 
 Three independent C++20 processes will each own a Raft log, persistent term and vote, and an in-memory key-value map. The leader will replicate GET and PUT operations over gRPC. Each replica will apply committed operations in log order to reconstruct the same map.
 
+## Dispatching events
+
+The server will call [`RaftEventLoop::run()`](src/raft_event_loop.cpp) on one thread per node. The timer and network workers share a mutex with the loop to signal [ready inputs](DESIGN_DECISIONS.md#separate-tick-and-peer-inputs). The loop takes one event and releases the mutex before calling `RaftNode::tick()` or the peer handler. Workers can offer new work while SQLite saves a vote.
+
+For example, a network worker can offer a vote request through `handOffPeerEvent()`. Once the loop takes the handler, the worker can collect the next message. The handler must own its request and call `RaftNode::handleRequestVote()` on the loop thread. It can start sending the reply once the node returns its decision.
+
+`stop()` wakes the loop and waiting network workers. Any handler already selected can finish. If a handler throws, the loop stops and propagates the exception to the server. The server must join the workers before destroying the loop.
+
 ## Outgoing vote requests
 
 The server will own one [PeerClient](src/peer_client.hpp) and pass it to the node by reference. The client and store must both outlive the node.
