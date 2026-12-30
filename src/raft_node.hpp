@@ -19,7 +19,7 @@ enum class Role {
 
 class RaftNode {
 public:
-    static constexpr std::chrono::milliseconds tickInterval{5};
+    static constexpr std::chrono::milliseconds tickInterval{100};
 
     explicit RaftNode(int id, RaftStore& store, const ClusterConfig& config, PeerClient& peers);
 
@@ -45,7 +45,7 @@ private:
     ElectionState state;
     std::unordered_set<int> votesReceived;
     std::mt19937 randomEngine{std::random_device{}()};
-    std::uniform_int_distribution<std::chrono::milliseconds::rep> electionTimeoutMs;
+    std::uniform_int_distribution<std::int64_t> electionTimeoutDistribution;
     std::int64_t electionElapsedTicks = 0;
     std::int64_t electionTimeoutTicks = 0;
     std::int64_t heartbeatElapsedTicks = 0;

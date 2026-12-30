@@ -4,6 +4,6 @@
 3 = "node3:50053"
 
 [timing]
-heartbeat_interval_ms = 75
-election_timeout_min_ms = 150
-election_timeout_max_ms = 300
+heartbeat_interval_ms = 100
+election_timeout_min_ms = 1000
+election_timeout_max_ms = 1900

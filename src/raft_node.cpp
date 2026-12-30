@@ -15,7 +15,8 @@ std::int64_t ticksFor(std::chrono::milliseconds duration) {
 
 RaftNode::RaftNode(int id, RaftStore& store, const ClusterConfig& config, PeerClient& peers)
     : store(store), peers(peers), id(id), state(store.loadElectionState()),
-      electionTimeoutMs(config.electionTimeoutMin.count(), config.electionTimeoutMax.count()),
+      electionTimeoutDistribution(ticksFor(config.electionTimeoutMin),
+                                  ticksFor(config.electionTimeoutMax)),
       heartbeatIntervalTicks(ticksFor(config.heartbeatInterval)) {
     for (const auto& node : config.nodes) {
         if (node.id != id) {
@@ -27,8 +28,7 @@ RaftNode::RaftNode(int id, RaftStore& store, const ClusterConfig& config, PeerCl
 
 void RaftNode::resetElectionTimer(int elapsedTicks) {
     electionElapsedTicks = elapsedTicks;
-    const auto timeout = std::chrono::milliseconds{electionTimeoutMs(randomEngine)};
-    electionTimeoutTicks = ticksFor(timeout);
+    electionTimeoutTicks = electionTimeoutDistribution(randomEngine);
 }
 
 void RaftNode::tick() {

@@ -30,7 +30,7 @@ Each process will receive its own integer ID at startup and read the same [raft.
 
 The [configuration loader](src/cluster_config.cpp) requires IDs 1, 2 and 3 with distinct nonempty address strings. All three durations must be positive integer milliseconds. The heartbeat interval must be shorter than the minimum election timeout, and the minimum must be below the maximum. The loader throws on errors so startup can report the problem and exit before joining the cluster.
 
-Each follower or candidate will draw a fresh election timeout uniformly from 150–300 ms on each reset. Randomizing helps break repeated split votes. A restarted node starts as a follower with a fresh timeout.
+Each follower or candidate draws a fresh election timeout on each reset. The node rounds both configured bounds up to whole ticks, then draws uniformly from the inclusive tick range. This gives every deadline the same chance and helps break repeated split votes. A restarted node starts as a follower with a fresh timeout.
 
 ## First heartbeat after election
 
@@ -38,11 +38,11 @@ The candidate starts a new term when it begins the election. Once it wins a majo
 
 ## Periodic ticks for Raft timers
 
-Each call to [`RaftNode::tick()`](src/raft_node.cpp) represents 5 ms. The node rounds each randomized timeout up to whole ticks. The configured 150–300 ms range gives 30–60 ticks. Only the timer needs to read the clock.
+Each call to [`RaftNode::tick()`](src/raft_node.cpp) represents 100 ms. The [cluster configuration](raft.toml) uses a heartbeat every tick and an election threshold of 10 through 19 ticks (1,000–1,900 ms). These match [etcd's default timing](https://github.com/etcd-io/etcd/blob/v3.7.5/server/embed/config.go#L486-L487) and [Raft's randomized threshold](https://github.com/etcd-io/raft/blob/v3.7.0/raft.go#L1934-L1943). At this cadence the planned timer schedules 10 ticks per second, down from 200. The longer timeout gives a busy follower more time to hear from its leader and delays failover when the leader dies.
 
-A candidate can accumulate ticks while waiting for votes. On winning, it resets the election counter to zero once. The leader branch of `tick()` returns before that counter can advance. Only the heartbeat counter advances while the node leads. It resets after each round of sends to both peers. At the [configured 75 ms interval](raft.toml), the leader starts another round every 15 ticks.
+A candidate can accumulate ticks while waiting for votes. On winning, it resets the election counter to zero once. The leader branch of `tick()` returns before that counter can advance. Only the heartbeat counter advances while the node leads. It resets after each round of sends to both peers.
 
-The election counter starts at zero on startup and when a tick triggers an election. A vote grant or an accepted heartbeat resets it to -1 because either can fall between ticks. The next tick brings the counter to zero. With evenly spaced ticks, this avoids counting a partial interval as a full one at the cost of up to 5 ms of extra waiting.
+The election counter starts at zero on startup and when a tick triggers an election. A vote grant or an accepted heartbeat resets it to -1 because either can fall between ticks. The next tick brings the counter to zero. With evenly spaced ticks, this avoids counting a partial interval as a full one at the cost of up to 100 ms of extra waiting.
 
 ## Reads and writes share the log
 
@@ -58,6 +58,6 @@ A separate timer thread will deliver ticks to the node. Networking workers will 
 
 ## Separate queues for ticks and peer messages
 
-Each node will have two inputs to the same event loop. The timer produces a tick every 5 ms. Network workers enqueue incoming vote requests, heartbeats and replies in one peer FIFO. Separate queues let each input handle a backlog independently, following [etcd's channel design](https://github.com/etcd-io/raft/blob/v3.7.0/node.go#L286-L299).
+Each node will have two inputs to the same event loop. The timer produces a tick every 100 ms. Network workers enqueue incoming vote requests, heartbeats and replies in one peer FIFO. Separate queues let each input handle a backlog independently, following [etcd's channel design](https://github.com/etcd-io/raft/blob/v3.7.0/node.go#L286-L299).
 
 This replaces the original shared FIFO. A heartbeat can now reach the node before a backlog of earlier ticks drains. Conversely, a tick can trigger an election even when a heartbeat arrived first. The event loop still processes one event at a time. A slow SQLite write delays both inputs.
