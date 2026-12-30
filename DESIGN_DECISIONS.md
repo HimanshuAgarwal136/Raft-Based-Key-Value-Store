@@ -18,6 +18,14 @@ Each service mounts a separate named volume at `/var/lib/raft`. Recreating a con
 
 Each node will use SQLite at `/var/lib/raft/raft.db`. SQLite runs inside the node and handles atomic disk updates without a separate database service. It allows one writer per file. Each node owns its file and will serialize its own election updates. The log can later use a separate table in the same database.
 
+## Election write failures
+
+A transient storage error can clear while the node is still running. If saving the term and vote fails with a transient error, the node will retry the same write once. While the save is unresolved, it must withhold the vote reply and avoid processing other Raft events against stale state.
+
+If the retry fails or the initial error is permanent, the affected server will log the error and exit without replying. The remaining two servers can still form a majority. Compose leaves the failed node down until a manual restart.
+
+The retry delay and eligible SQLite errors are still open. The current store throws on failure. Retry and server shutdown handling are pending.
+
 ## Shared configuration at startup
 
 Each process will receive its own integer ID at startup and read the same [raft.toml](raft.toml). Using IDs as TOML keys keeps addresses independent of file order. Each process will keep the parsed addresses and durations in memory to avoid reading a file on every timer reset. Changes take effect on restart.
