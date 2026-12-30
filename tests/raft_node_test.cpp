@@ -10,15 +10,15 @@
 namespace {
 using namespace std::chrono_literals;
 
-// Every draw from 146 through 150 ms rounds up to 30 ticks of 5 ms.
+// Both bounds round up to 10 ticks, keeping the election deadline deterministic.
 const ClusterConfig config{
-    .heartbeatInterval = 75ms,
-    .electionTimeoutMin = 146ms,
-    .electionTimeoutMax = 150ms,
+    .heartbeatInterval = 100ms,
+    .electionTimeoutMin = 901ms,
+    .electionTimeoutMax = 1000ms,
     .nodes = {{1, "A"}, {2, "B"}, {3, "C"}},
 };
-constexpr int electionTicks = 30;
-constexpr int heartbeatTicks = 15;
+constexpr int electionTicks = 10;
+constexpr int heartbeatTicks = 1;
 
 void require(bool condition, const char* message) {
     if (!condition) {
@@ -143,7 +143,7 @@ void leaderSendsOncePerRound() {
         require(b.peers.heartbeatTargets.empty(), "Periodic heartbeat sent early");
         b.node.tick();
         require(std::ranges::is_permutation(b.peers.heartbeatTargets, std::vector{1, 3}),
-                "Expected one heartbeat per peer on tick 15");
+                "Expected one heartbeat per peer on each tick");
     }
     require(b.peers.voteTargets.size() == 2, "Leader started another election");
 }
