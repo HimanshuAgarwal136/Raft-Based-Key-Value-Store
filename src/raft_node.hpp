@@ -26,10 +26,12 @@ public:
     // Serialize calls with other node events. A storage error must stop the server.
     void tick();
     RequestVoteReply handleRequestVote(const RequestVoteRequest& request);
+    void handleRequestVoteReply(int peerId, const RequestVoteReply& reply);
 
 private:
     void resetElectionTimer(int elapsedTicks);
     void startElection();
+    void becomeLeader();
 
     RaftStore& store;
     PeerClient& peers;

@@ -2,6 +2,7 @@
 
 #include "cluster_config.hpp"
 
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 
@@ -77,4 +78,42 @@ RequestVoteReply RaftNode::handleRequestVote(const RequestVoteRequest& request) 
     // The grant can fall between ticks. The next tick completes a partial interval.
     resetElectionTimer(-1);
     return {state.currentTerm, true};
+}
+
+void RaftNode::handleRequestVoteReply(int peerId, const RequestVoteReply& reply) {
+    // Even a reply that arrives after we won can reveal a newer term.
+    if (reply.term > state.currentTerm) {
+        const ElectionState nextState{reply.term, std::nullopt};
+        store.saveElectionState(nextState);
+        state = nextState;
+        if (role == Role::Leader) {
+            // A leader has no running election timer to resume.
+            resetElectionTimer(-1);
+        }
+        role = Role::Follower;
+        votesReceived.clear();
+        return;
+    }
+
+    if (role != Role::Candidate || reply.term < state.currentTerm || !reply.voteGranted) {
+        return;
+    }
+
+    if (std::ranges::find(peerIds, peerId) == peerIds.end()) {
+        return;
+    }
+
+    votesReceived.insert(peerId);
+    const auto clusterSize = peerIds.size() + 1;
+    if (votesReceived.size() > clusterSize / 2) {
+        becomeLeader();
+    }
+}
+
+void RaftNode::becomeLeader() {
+    role = Role::Leader;
+    const AppendEntriesRequest heartbeat{id, state.currentTerm};
+    for (int peerId : peerIds) {
+        peers.sendAppendEntries(peerId, heartbeat);
+    }
 }

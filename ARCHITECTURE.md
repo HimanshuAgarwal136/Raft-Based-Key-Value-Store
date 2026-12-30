@@ -10,7 +10,13 @@ The server will own one [PeerClient](src/peer_client.hpp) and pass it to the nod
 
 [`RaftNode`](src/raft_node.cpp) chooses the recipients and calls `sendRequestVote` once per peer. Keeping the loop in the node lets it send the same vote request to both peers today and choose different log entries for each peer during replication.
 
-`PeerClient` takes a copy of each request and must return without waiting for a reply so a slow peer cannot delay the next send. The planned gRPC client will manage connections and timeouts and queue each result with its peer ID. The gRPC implementation and reply handler are pending.
+`PeerClient` takes a copy of each request and must return without waiting for a reply so a slow peer cannot delay the next send. The planned gRPC client will manage connections and timeouts and queue each result with its peer ID. The event loop will pass vote replies to `RaftNode::handleRequestVoteReply`.
+
+## Counting votes and becoming leader
+
+The node checks for a higher term before checking its role. Even a delayed rejection can make a leader step down. The node saves the higher term with an empty vote, becomes a follower and clears its tally. A former leader starts a fresh election timer. Followers and candidates keep their running timers.
+
+Only a candidate counts grants from configured peers in its current term. A self-vote and one peer grant form a majority in the three-node cluster. The winner becomes leader and calls `PeerClient::sendAppendEntries` for both peers immediately. Further grants in that term cannot trigger the transition again.
 
 ## Stage 1 election state
 
