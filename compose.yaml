@@ -1,0 +1,38 @@
+x-config: &config
+  type: bind
+  source: ./raft.toml
+  target: /etc/raft.toml
+  read_only: true
+  bind:
+    create_host_path: false
+
+x-node: &node
+  image: ${COMPOSE_PROJECT_NAME}-config-check:local
+  pull_policy: never
+  restart: "no"
+
+services:
+  node1:
+    <<: *node
+    build: .
+    command: ["--id", "1", "--config", "/etc/raft.toml"]
+    volumes:
+      - *config
+      - node1-data:/var/lib/raft
+  node2:
+    <<: *node
+    command: ["--id", "2", "--config", "/etc/raft.toml"]
+    volumes:
+      - *config
+      - node2-data:/var/lib/raft
+  node3:
+    <<: *node
+    command: ["--id", "3", "--config", "/etc/raft.toml"]
+    volumes:
+      - *config
+      - node3-data:/var/lib/raft
+
+volumes:
+  node1-data:
+  node2-data:
+  node3-data:
