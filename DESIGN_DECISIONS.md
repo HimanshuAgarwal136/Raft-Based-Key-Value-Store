@@ -34,7 +34,7 @@ Each follower or candidate will draw a fresh election timeout uniformly from 150
 
 ## First heartbeat after election
 
-The candidate starts a new term when it begins the election. Once it wins a majority, it becomes leader in that same term and immediately calls `sendAppendEntries` for each peer, as specified in [Raft Figure 2, Leaders](https://raft.github.io/raft.pdf#page=4). The [Stage 1 request](src/append_entries.hpp) carries only the leader ID and term because all logs are empty. Network delivery and processing heartbeat replies at the leader are pending.
+The candidate starts a new term when it begins the election. Once it wins a majority, it becomes leader in that same term and immediately calls `sendAppendEntries` for each peer, as specified in [Raft Figure 2, Leaders](https://raft.github.io/raft.pdf#page=4). The [Stage 1 request](src/append_entries.hpp) carries only the leader ID and term because all logs are empty. The [local reply handler](ARCHITECTURE.md#heartbeat-replies) can process the returned term. Network delivery is pending.
 
 ## Periodic ticks for Raft timers
 

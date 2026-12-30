@@ -1,6 +1,6 @@
 # Limitations
 
-The configuration library passed its [validation tests](TESTING.md#configuration-loader). All three [Compose services](TESTING.md#node-configuration-check) loaded their configuration and exited successfully. The checker opens no sockets. The node library builds with tick-driven elections, local vote requests and replies, immediate and periodic heartbeat calls through the peer client interface and a local heartbeat receiver. The server still needs a timer and event queue, peer communication, heartbeat reply handling, log storage and client operations.
+The configuration library passed its [validation tests](TESTING.md#configuration-loader). All three [Compose services](TESTING.md#node-configuration-check) loaded their configuration and exited successfully. The checker opens no sockets. The node library builds with tick-driven elections, local handlers for vote and heartbeat requests and replies, and immediate and periodic heartbeat calls through the peer client interface. The server still needs a timer and event queue, peer communication, log storage and client operations.
 
 ## First release
 

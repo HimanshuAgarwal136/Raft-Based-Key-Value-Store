@@ -28,8 +28,10 @@ public:
     RequestVoteReply handleRequestVote(const RequestVoteRequest& request);
     void handleRequestVoteReply(int peerId, const RequestVoteReply& reply);
     AppendEntriesReply handleAppendEntries(const AppendEntriesRequest& request);
+    void handleAppendEntriesReply(const AppendEntriesReply& reply);
 
 private:
+    void observeReplyTerm(std::int64_t term);
     void resetElectionTimer(int elapsedTicks);
     void startElection();
     void becomeLeader();

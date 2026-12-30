@@ -91,19 +91,23 @@ RequestVoteReply RaftNode::handleRequestVote(const RequestVoteRequest& request) 
     return {state.currentTerm, true};
 }
 
-void RaftNode::handleRequestVoteReply(int peerId, const RequestVoteReply& reply) {
-    // Even a reply that arrives after we won can reveal a newer term.
-    if (reply.term > state.currentTerm) {
-        const bool wasLeader = role == Role::Leader;
-        becomeFollower(reply.term);
-        if (wasLeader) {
-            // A leader has no running election timer to resume.
-            resetElectionTimer(-1);
-        }
+void RaftNode::observeReplyTerm(std::int64_t term) {
+    if (term <= state.currentTerm) {
         return;
     }
 
-    if (role != Role::Candidate || reply.term < state.currentTerm || !reply.voteGranted) {
+    const bool wasLeader = role == Role::Leader;
+    becomeFollower(term);
+    if (wasLeader) {
+        // A leader has no running election timer to resume.
+        resetElectionTimer(-1);
+    }
+}
+
+void RaftNode::handleRequestVoteReply(int peerId, const RequestVoteReply& reply) {
+    // Even a reply that arrives after we won can reveal a newer term.
+    observeReplyTerm(reply.term);
+    if (role != Role::Candidate || reply.term != state.currentTerm || !reply.voteGranted) {
         return;
     }
 
@@ -152,4 +156,9 @@ AppendEntriesReply RaftNode::handleAppendEntries(const AppendEntriesRequest& req
     becomeFollower(request.term);
     resetElectionTimer(-1);
     return {state.currentTerm, true};
+}
+
+void RaftNode::handleAppendEntriesReply(const AppendEntriesReply& reply) {
+    // Stage 1 has no log replication progress to track.
+    observeReplyTerm(reply.term);
 }

@@ -14,7 +14,7 @@ The server will own one [PeerClient](src/peer_client.hpp) and pass it to the nod
 
 ## Counting votes and becoming leader
 
-The node checks for a higher term before checking its role. Even a delayed rejection can make a leader step down. The node saves the higher term with an empty vote, becomes a follower and clears its tally. A former leader starts a fresh election timer. Followers and candidates keep their running timers.
+Vote and heartbeat replies share the same term check. Even a delayed rejection can make a leader step down. The node saves the higher term with an empty vote, becomes a follower and clears its tally. A former leader starts a fresh election timer. Followers and candidates keep their running timers.
 
 Only a candidate counts grants from configured peers in its current term. A self-vote and one peer grant form a majority in the three-node cluster. The winner becomes leader and calls `PeerClient::sendAppendEntries` for both peers immediately. Further grants in that term cannot trigger the transition again.
 
@@ -23,6 +23,10 @@ Only a candidate counts grants from configured peers in its current term. A self
 The local [`handleAppendEntries`](src/raft_node.cpp) method rejects a stale heartbeat with the receiver's current term and leaves the timer alone. For a higher term, the receiver first saves the new term and an empty vote together in SQLite. For an equal term, it retains its vote. In both accepted cases it becomes a follower, clears the campaign tally, resets the election counter to -1 and returns its current term with `success = true`.
 
 For example, a candidate that voted for itself in term 5 can accept a term 5 heartbeat from the winner. It must remember its self-vote so it cannot grant another candidate a vote in term 5.
+
+## Heartbeat replies
+
+In Stage 1, `handleAppendEntriesReply` only needs the reply term because all logs are empty. Equal and older terms leave the role and timers untouched. A higher term makes the node step down even if the peer rejected the heartbeat. Subsequent ticks follow the follower path. Requests already sent can still arrive, so the node checks the term of each delayed reply regardless of its current role.
 
 ## Stage 1 election state
 
