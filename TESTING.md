@@ -33,7 +33,14 @@ All scenarios are planned. Checked items will link to reproducible tests and obs
 - [ ] Deliver a stale heartbeat and verify rejection without postponing the election deadline.
 - [ ] Isolate the leader and observe the connected pair elect a replacement.
 - [ ] Heal the partition and verify the former leader steps down when it learns the higher term.
-- [ ] Restart a node after it grants a vote and verify it refuses a different candidate in the same term. Reuse the node's original volume and record its recovered term and vote.
+- [ ] Restart a node after it grants a vote and verify it refuses a different candidate in the same term. Check both [storage and voting behavior](#vote-recovery).
+
+## Vote recovery
+
+SQLite preserves committed changes in the database file. A restart also exercises how the process locates and loads that file. Record two observations separately.
+
+1. **Storage:** Reopen the same database in a new process and compare the recovered term and vote with the saved pair.
+2. **Voting:** Restart the node with its original volume. Verify that it rejects a different candidate in that term after recovering its vote.
 
 ## Partition trace
 
