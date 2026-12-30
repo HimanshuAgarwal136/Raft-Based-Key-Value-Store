@@ -46,6 +46,8 @@ A disconnected leader may still believe it leads an older term. A local read cou
 
 The first release will focus on reproducible correctness tests for the three-node store. This keeps the election milestone focused on observable behavior. Reproducing unusual message orderings may take more manual work. Record the event sequences in [Testing](TESTING.md) so they can guide later simulator design.
 
-## Open question — concurrent election events
+## One Raft event loop per node
 
-The concurrency model is undecided. The alternatives are mutex-protected handlers and a single event loop per node. Both must handle overlapping timeouts, heartbeats and vote requests consistently.
+A separate timer thread will deliver ticks to the node. Networking workers will deliver peer messages. One Raft event loop will handle these inputs one at a time and own the election counter, role, term and votes. A slow storage call on the loop can delay both ticks and messages.
+
+This follows the division of work between [etcd's timer](https://github.com/etcd-io/etcd/blob/v3.7.5/server/etcdserver/raft.go#L163-L174) and its [Raft event loop](https://github.com/etcd-io/raft/blob/v3.7.0/node.go#L353-L405). The C++ queue layout and the policy for delayed ticks are still open. The server loop is pending.
