@@ -24,4 +24,8 @@ if(BUILD_TESTING)
     add_executable(cluster_config_test tests/cluster_config_test.cpp)
     target_link_libraries(cluster_config_test PRIVATE cluster_config)
     add_test(NAME cluster_config COMMAND cluster_config_test)
+
+    add_executable(raft_store_test tests/raft_store_test.cpp)
+    target_link_libraries(raft_store_test PRIVATE raft_store)
+    add_test(NAME raft_store COMMAND raft_store_test)
 endif()

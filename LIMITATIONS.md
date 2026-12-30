@@ -9,4 +9,4 @@ The configuration library passed its [validation tests](TESTING.md#configuration
 - A lost PUT reply can leave the client uncertain whether the write committed. Automatic retries and request deduplication are deferred together.
 - Both GET and PUT require log replication. An isolated server cannot complete either operation alone.
 
-The SQLite election store compiles and links. The one-shot configuration checker does not access the database. Saving and recovering election state on disk and voting across a real process restart still need verification.
+The SQLite store [recovered the term and vote](TESTING.md#vote-recovery) after closing and reopening a database in one process. The configuration checker does not access the database. Voting across a real process restart still needs verification.
