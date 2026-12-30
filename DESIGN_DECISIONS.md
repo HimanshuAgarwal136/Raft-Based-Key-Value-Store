@@ -30,7 +30,11 @@ Each process will receive its own integer ID at startup and read the same [raft.
 
 The [configuration loader](src/cluster_config.cpp) requires IDs 1, 2 and 3 with distinct nonempty address strings. All three durations must be positive integer milliseconds. The heartbeat interval must be shorter than the minimum election timeout, and the minimum must be below the maximum. The loader throws on errors so startup can report the problem and exit before joining the cluster.
 
-The leader will send heartbeats every 75 ms. Each follower or candidate will draw a fresh election timeout uniformly from 150–300 ms on each reset. Randomizing helps break repeated split votes. A restarted node starts as a follower with a fresh deadline because a deadline saved before the crash could already have expired.
+Each follower or candidate will draw a fresh election timeout uniformly from 150–300 ms on each reset. Randomizing helps break repeated split votes. A restarted node starts as a follower with a fresh timeout.
+
+## First heartbeat after election
+
+The candidate starts a new term when it begins the election. Once it wins a majority, it will become leader in that same term and immediately send an empty `AppendEntries` request to each peer, as specified in [Raft Figure 2, Leaders](https://raft.github.io/raft.pdf#page=4). This lets peers recognize the leader and reset their election timers. The [configured 75 ms interval](raft.toml) applies to subsequent idle heartbeats. Vote reply handling and heartbeat delivery are pending.
 
 ## Periodic ticks for Raft timers
 
