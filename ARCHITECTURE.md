@@ -6,9 +6,11 @@ Three independent C++20 processes will each own a Raft log, persistent term and 
 
 ## Outgoing vote requests
 
-The server will own one [PeerClient](src/peer_client.hpp) and pass it to the node by reference. The client and store must both outlive the node. The node keeps the IDs of the other two members from the cluster configuration. Each call to `sendRequestVote` takes a copy of the request so the send can outlive the call.
+The server will own one [PeerClient](src/peer_client.hpp) and pass it to the node by reference. The client and store must both outlive the node.
 
-The client must return without waiting for a reply so an unavailable peer cannot delay the request to the other peer. Replies will arrive as separate events. The gRPC client and reply handler are pending.
+[`RaftNode`](src/raft_node.cpp) chooses the recipients and calls `sendRequestVote` once per peer. Keeping the loop in the node lets it send the same vote request to both peers today and choose different log entries for each peer during replication.
+
+`PeerClient` takes a copy of each request and must return without waiting for a reply so a slow peer cannot delay the next send. The planned gRPC client will manage connections and timeouts and queue each result with its peer ID. The gRPC implementation and reply handler are pending.
 
 ## Stage 1 election state
 
