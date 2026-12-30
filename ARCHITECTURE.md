@@ -18,6 +18,12 @@ The node checks for a higher term before checking its role. Even a delayed rejec
 
 Only a candidate counts grants from configured peers in its current term. A self-vote and one peer grant form a majority in the three-node cluster. The winner becomes leader and calls `PeerClient::sendAppendEntries` for both peers immediately. Further grants in that term cannot trigger the transition again.
 
+## Receiving heartbeats
+
+The local [`handleAppendEntries`](src/raft_node.cpp) method rejects a stale heartbeat with the receiver's current term and leaves the timer alone. For a higher term, the receiver first saves the new term and an empty vote together in SQLite. For an equal term, it retains its vote. In both accepted cases it becomes a follower, clears the campaign tally, resets the election counter to -1 and returns its current term with `success = true`.
+
+For example, a candidate that voted for itself in term 5 can accept a term 5 heartbeat from the winner. It must remember its self-vote so it cannot grant another candidate a vote in term 5.
+
 ## Stage 1 election state
 
 Each server will own one [RaftNode](src/raft_node.hpp). Its role defaults to follower. The node keeps the election counter and timeout in memory. During a campaign, `votesReceived` tracks voter IDs so duplicate replies can count once. This set is separate from `votedFor`, which records the node's own vote.

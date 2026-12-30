@@ -27,11 +27,13 @@ public:
     void tick();
     RequestVoteReply handleRequestVote(const RequestVoteRequest& request);
     void handleRequestVoteReply(int peerId, const RequestVoteReply& reply);
+    AppendEntriesReply handleAppendEntries(const AppendEntriesRequest& request);
 
 private:
     void resetElectionTimer(int elapsedTicks);
     void startElection();
     void becomeLeader();
+    void becomeFollower(std::int64_t term);
 
     RaftStore& store;
     PeerClient& peers;

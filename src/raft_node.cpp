@@ -83,15 +83,12 @@ RequestVoteReply RaftNode::handleRequestVote(const RequestVoteRequest& request) 
 void RaftNode::handleRequestVoteReply(int peerId, const RequestVoteReply& reply) {
     // Even a reply that arrives after we won can reveal a newer term.
     if (reply.term > state.currentTerm) {
-        const ElectionState nextState{reply.term, std::nullopt};
-        store.saveElectionState(nextState);
-        state = nextState;
-        if (role == Role::Leader) {
+        const bool wasLeader = role == Role::Leader;
+        becomeFollower(reply.term);
+        if (wasLeader) {
             // A leader has no running election timer to resume.
             resetElectionTimer(-1);
         }
-        role = Role::Follower;
-        votesReceived.clear();
         return;
     }
 
@@ -116,4 +113,26 @@ void RaftNode::becomeLeader() {
     for (int peerId : peerIds) {
         peers.sendAppendEntries(peerId, heartbeat);
     }
+}
+
+void RaftNode::becomeFollower(std::int64_t term) {
+    // Stepping down in the same term must preserve the vote already cast.
+    if (term > state.currentTerm) {
+        const ElectionState nextState{term, std::nullopt};
+        store.saveElectionState(nextState);
+        state = nextState;
+    }
+    role = Role::Follower;
+    votesReceived.clear();
+}
+
+AppendEntriesReply RaftNode::handleAppendEntries(const AppendEntriesRequest& request) {
+    if (request.term < state.currentTerm) {
+        return {state.currentTerm, false};
+    }
+
+    // Stage 1 heartbeats always match the empty log.
+    becomeFollower(request.term);
+    resetElectionTimer(-1);
+    return {state.currentTerm, true};
 }

@@ -7,3 +7,8 @@ struct AppendEntriesRequest {
     int leaderId;
     std::int64_t term;
 };
+
+struct AppendEntriesReply {
+    std::int64_t term;
+    bool success;
+};
