@@ -12,7 +12,11 @@ enum class Role {
 };
 
 class RaftNode {
+public:
+    explicit RaftNode(int id, RaftStore& store);
+
 private:
+    RaftStore& store;
     int id;
     Role role = Role::Follower;
     ElectionState state;

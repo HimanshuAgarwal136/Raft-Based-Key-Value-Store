@@ -6,7 +6,7 @@ WORKDIR /project
 COPY CMakeLists.txt ./
 COPY src/ src/
 RUN cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-    && cmake --build build --target raft_config_check raft_store
+    && cmake --build build --target raft_config_check raft_node
 
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends libtomlplusplus3t64 \
