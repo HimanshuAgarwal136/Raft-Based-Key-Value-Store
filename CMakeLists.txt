@@ -4,3 +4,9 @@ project(RaftKeyValueStore LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+find_package(tomlplusplus CONFIG REQUIRED)
+
+add_library(cluster_config src/cluster_config.cpp)
+target_include_directories(cluster_config PUBLIC src)
+target_link_libraries(cluster_config PRIVATE tomlplusplus::tomlplusplus)
