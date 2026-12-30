@@ -14,7 +14,7 @@ The server will own one [PeerClient](src/peer_client.hpp) and pass it to the nod
 
 ## Counting votes and becoming leader
 
-Vote and heartbeat replies share the same term check. Even a delayed rejection can make a leader step down. The node saves the higher term with an empty vote, becomes a follower and clears its tally. A former leader starts a fresh election timer. Followers and candidates keep their running timers.
+The vote and heartbeat reply handlers each check the term before considering the node's role. Both call `becomeFollower` on a higher term. Even a delayed rejection can make a leader step down. The node saves the higher term with an empty vote, becomes a follower and clears its tally. A former leader starts a fresh election timer. Followers and candidates keep their running timers.
 
 Only a candidate counts grants from configured peers in its current term. A self-vote and one peer grant form a majority in the three-node cluster. The winner becomes leader and calls `PeerClient::sendAppendEntries` for both peers immediately. Further grants in that term cannot trigger the transition again.
 
@@ -25,6 +25,8 @@ The local [`handleAppendEntries`](src/raft_node.cpp) method rejects a stale hear
 For example, a candidate that voted for itself in term 5 can accept a term 5 heartbeat from the winner. It must remember its self-vote so it cannot grant another candidate a vote in term 5.
 
 ## Heartbeat replies
+
+Each handler owns its term comparison so `AppendEntries` replies can later update replication progress for individual peers independently of vote counting. Both handlers must continue to honor higher terms even after a role change.
 
 In Stage 1, `handleAppendEntriesReply` only needs the reply term because all logs are empty. Equal and older terms leave the role and timers untouched. A higher term makes the node step down even if the peer rejected the heartbeat. Subsequent ticks follow the follower path. Requests already sent can still arrive, so the node checks the term of each delayed reply regardless of its current role.
 

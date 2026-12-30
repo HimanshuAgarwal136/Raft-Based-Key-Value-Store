@@ -31,7 +31,6 @@ public:
     void handleAppendEntriesReply(const AppendEntriesReply& reply);
 
 private:
-    void observeReplyTerm(std::int64_t term);
     void resetElectionTimer(int elapsedTicks);
     void startElection();
     void becomeLeader();
