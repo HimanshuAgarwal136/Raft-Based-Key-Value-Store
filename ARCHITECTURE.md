@@ -6,6 +6,8 @@ Three independent C++20 processes will each own a Raft log, persistent term and 
 
 ## Stage 1 election state
 
+Each server will own one [RaftNode](src/raft_node.hpp). Its role defaults to follower. The node keeps election and heartbeat deadlines in memory. During a campaign, `votesReceived` tracks voter IDs so duplicate replies count once. This set is separate from `votedFor`, which records the node's own vote.
+
 Each node must retain its highest observed term (`currentTerm`) and the candidate it voted for in that term (`votedFor`, empty until it votes). Remembering both prevents a restarted node from voting for two different candidates in one term.
 
 The node will save both fields together before replying to a vote request that changes them. On restart it will load the pair before handling requests. The same local store will later hold that node's log. Each peer will replicate entries through Raft and write its own copy.
