@@ -120,6 +120,7 @@ void RaftNode::handleRequestVoteReply(int peerId, const RequestVoteReply& reply)
 
 void RaftNode::becomeLeader() {
     role = Role::Leader;
+    electionElapsedTicks = 0;
     sendHeartbeats();
 }
 
@@ -129,7 +130,6 @@ void RaftNode::sendHeartbeats() {
         peers.sendAppendEntries(peerId, heartbeat);
     }
     heartbeatElapsedTicks = 0;
-    electionElapsedTicks = 0;
 }
 
 void RaftNode::becomeFollower(std::int64_t term) {
