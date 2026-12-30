@@ -56,4 +56,8 @@ The first release will focus on reproducible correctness tests for the three-nod
 
 A separate timer thread will deliver ticks to the node. Networking workers will deliver peer messages. One Raft event loop will handle these inputs one at a time and own the election counter, role, term and votes. A slow storage call on the loop can delay both ticks and messages.
 
-This follows the division of work between [etcd's timer](https://github.com/etcd-io/etcd/blob/v3.7.5/server/etcdserver/raft.go#L163-L174) and its [Raft event loop](https://github.com/etcd-io/raft/blob/v3.7.0/node.go#L353-L405). Our server will use one thread-safe FIFO queue per node. Ticks and peer messages will be processed in enqueue order. A backlog can delay an election. The queue capacity, overload policy and handling of delayed timer wakeups remain open. The server loop is pending.
+## Separate queues for ticks and peer messages
+
+Each node will have two inputs to the same event loop. The timer produces a tick every 5 ms. Network workers enqueue incoming vote requests, heartbeats and replies in one peer FIFO. Separate queues let each input handle a backlog independently, following [etcd's channel design](https://github.com/etcd-io/raft/blob/v3.7.0/node.go#L286-L299).
+
+This replaces the original shared FIFO. A heartbeat can now reach the node before a backlog of earlier ticks drains. Conversely, a tick can trigger an election even when a heartbeat arrived first. The event loop still processes one event at a time. A slow SQLite write delays both inputs.
