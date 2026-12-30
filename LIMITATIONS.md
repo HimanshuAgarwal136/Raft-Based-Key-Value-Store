@@ -1,6 +1,6 @@
 # Limitations
 
-The configuration library passed its [validation tests](TESTING.md#configuration-loader). All three [Compose services](TESTING.md#node-configuration-check) loaded their configuration and exited successfully. The checker opens no sockets. The local vote handler builds, but the server still needs peer communication, election scheduling, log storage and client operations.
+The configuration library passed its [validation tests](TESTING.md#configuration-loader). All three [Compose services](TESTING.md#node-configuration-check) loaded their configuration and exited successfully. The checker opens no sockets. The node library builds with tick-driven election startup and local vote handling. The server still needs a timer and event queue, peer communication, vote reply processing, heartbeats, log storage and client operations.
 
 ## First release
 

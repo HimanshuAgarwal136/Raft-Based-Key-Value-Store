@@ -34,9 +34,9 @@ The leader will send heartbeats every 75 ms. Each follower or candidate will dra
 
 ## Periodic ticks for Raft timers
 
-Each node will receive periodic ticks from a local timer. A follower or candidate will count ticks toward its randomized election timeout. A valid leader heartbeat or a granted vote resets that count. This lets the node handle time and peer messages as events without reading the clock itself.
+Each call to [`RaftNode::tick()`](src/raft_node.cpp) represents 5 ms. The node rounds each randomized timeout up to whole ticks. The configured 150–300 ms range gives 30–60 ticks. Only the timer needs to read the clock.
 
-The [current node](src/raft_node.cpp) still uses clock deadlines. The tick interval and how to count a partial interval after a reset remain open. A coarse tick can cause an early election if the first tick arrives just after a reset.
+The counter starts at zero on startup and when a tick triggers an election. A vote grant resets it to -1 because the grant can fall between ticks. The next tick brings the counter to zero. With evenly spaced ticks, this avoids counting a partial interval as a full one at the cost of up to 5 ms of extra waiting. Valid leader heartbeats will use the same reset when heartbeat handling is implemented.
 
 ## Reads and writes share the log
 
@@ -50,4 +50,4 @@ The first release will focus on reproducible correctness tests for the three-nod
 
 A separate timer thread will deliver ticks to the node. Networking workers will deliver peer messages. One Raft event loop will handle these inputs one at a time and own the election counter, role, term and votes. A slow storage call on the loop can delay both ticks and messages.
 
-This follows the division of work between [etcd's timer](https://github.com/etcd-io/etcd/blob/v3.7.5/server/etcdserver/raft.go#L163-L174) and its [Raft event loop](https://github.com/etcd-io/raft/blob/v3.7.0/node.go#L353-L405). The C++ queue layout and the policy for delayed ticks are still open. The server loop is pending.
+This follows the division of work between [etcd's timer](https://github.com/etcd-io/etcd/blob/v3.7.5/server/etcdserver/raft.go#L163-L174) and its [Raft event loop](https://github.com/etcd-io/raft/blob/v3.7.0/node.go#L353-L405). Our server will use one thread-safe FIFO queue per node. Ticks and peer messages will be processed in enqueue order. A backlog can delay an election. The queue capacity, overload policy and handling of delayed timer wakeups remain open. The server loop is pending.

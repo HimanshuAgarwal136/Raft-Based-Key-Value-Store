@@ -6,19 +6,21 @@ Three independent C++20 processes will each own a Raft log, persistent term and 
 
 ## Outgoing vote requests
 
-The server will own one [PeerClient](src/peer_client.hpp) and pass it to the node by reference. The client and store must both outlive the node. The node will choose the recipients and call `sendRequestVote` once per peer after saving its term and self-vote. Each call takes a copy of the request so the send can outlive the call.
+The server will own one [PeerClient](src/peer_client.hpp) and pass it to the node by reference. The client and store must both outlive the node. The node keeps the IDs of the other two members from the cluster configuration. Each call to `sendRequestVote` takes a copy of the request so the send can outlive the call.
 
-The client must return without waiting for a reply so an unavailable peer cannot delay the request to the other peer. Replies will arrive as separate events. The interface and constructor are in place. Election startup and the gRPC implementation are pending.
+The client must return without waiting for a reply so an unavailable peer cannot delay the request to the other peer. Replies will arrive as separate events. The gRPC client and reply handler are pending.
 
 ## Stage 1 election state
 
-Each server will own one [RaftNode](src/raft_node.hpp). Its role defaults to follower. The node keeps election and heartbeat deadlines in memory. During a campaign, `votesReceived` tracks voter IDs so duplicate replies count once. This set is separate from `votedFor`, which records the node's own vote.
+Each server will own one [RaftNode](src/raft_node.hpp). Its role defaults to follower. The node keeps the election counter and timeout in memory. During a campaign, `votesReceived` tracks voter IDs so duplicate replies can count once. This set is separate from `votedFor`, which records the node's own vote.
+
+When a follower or candidate reaches its timeout, [`startElection()`](src/raft_node.cpp) saves the next term and a self-vote together in SQLite. Only after that save succeeds does it become a candidate, replace the previous tally with its self-vote, reset the timer and request votes from both peers. If the candidate times out again, the same sequence starts a new term. Leaders ignore election timeouts.
 
 Each node must retain its highest observed term (`currentTerm`) and the candidate it voted for in that term (`votedFor`, empty until it votes). Remembering both prevents a restarted node from voting for two different candidates in one term.
 
 The [RaftNode constructor](src/raft_node.cpp) keeps a reference to the server's store, loads the term and vote together, and draws the first election timeout from the configured range. If loading fails, construction fails.
 
-The local `handleRequestVote` method rejects older terms and conflicting votes in the current term. A higher term makes the node step down to follower and clear the votes it collected. The node saves a new term and vote together before granting the request. A repeated request from the same candidate in the same term receives another grant without a database write. Each grant resets the election deadline. A rejected request leaves the deadline alone.
+The local `handleRequestVote` method rejects older terms and conflicting votes in the current term. A higher term makes the node step down to follower and clear the votes it collected. The node saves a new term and vote together before granting the request. A repeated request from the same candidate in the same term receives another grant without a database write. Each grant resets the election counter and draws a fresh timeout. A rejection leaves the timer alone.
 
 The [SQLite store](src/raft_store.cpp) uses one row per database. Its row ID of 1 identifies the election record. The candidate ID lives in `voted_for`. A new database starts at term 0 with a NULL vote. One conditional UPDATE writes both fields together. A higher term can start with an empty vote or a vote for a candidate. In the same term, an existing vote can only be repeated. The store raises an exception on a rejected update or database error. A node must complete the save before granting the vote.
 

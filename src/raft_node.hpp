@@ -4,8 +4,10 @@
 #include "raft_store.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <random>
 #include <unordered_set>
+#include <vector>
 
 struct ClusterConfig;
 
@@ -17,22 +19,27 @@ enum class Role {
 
 class RaftNode {
 public:
+    static constexpr std::chrono::milliseconds tickInterval{5};
+
     explicit RaftNode(int id, RaftStore& store, const ClusterConfig& config, PeerClient& peers);
 
     // Serialize calls with other node events. A storage error must stop the server.
+    void tick();
     RequestVoteReply handleRequestVote(const RequestVoteRequest& request);
 
 private:
-    void resetElectionDeadline();
+    void resetElectionTimer(int elapsedTicks);
+    void startElection();
 
     RaftStore& store;
     PeerClient& peers;
     int id;
+    std::vector<int> peerIds;
     Role role = Role::Follower;
     ElectionState state;
     std::unordered_set<int> votesReceived;
     std::mt19937 randomEngine{std::random_device{}()};
-    std::uniform_int_distribution<std::chrono::milliseconds::rep> electionTimeout;
-    std::chrono::steady_clock::time_point electionDeadline;
-    std::chrono::steady_clock::time_point heartbeatDeadline;
+    std::uniform_int_distribution<std::chrono::milliseconds::rep> electionTimeoutMs;
+    std::int64_t electionElapsedTicks = 0;
+    std::int64_t electionTimeoutTicks = 0;
 };
