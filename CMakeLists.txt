@@ -38,6 +38,9 @@ add_library(cluster_config src/cluster_config.cpp)
 target_include_directories(cluster_config PUBLIC src)
 target_link_libraries(cluster_config PRIVATE tomlplusplus::tomlplusplus)
 
+add_library(raft_transport src/grpc_peer_client.cpp src/peer_service.cpp)
+target_link_libraries(raft_transport PUBLIC raft_node raft_proto)
+
 add_executable(raft_config_check src/config_check.cpp)
 target_link_libraries(raft_config_check PRIVATE cluster_config)
 
