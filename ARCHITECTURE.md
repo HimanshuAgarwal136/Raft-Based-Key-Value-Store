@@ -12,9 +12,11 @@ The [build](CMakeLists.txt) generates the message classes, client stub and serve
 
 ## Dispatching events
 
+Each node will use multiple network workers for incoming RPCs. While one worker waits for a vote decision, another can offer a heartbeat or vote request through the same handoff slot. Only the Raft loop updates election state.
+
 The server will run one [`RaftEventLoop`](src/raft_event_loop.hpp) per node. [`run()`](src/raft_event_loop.cpp) tracks the next 100 ms deadline, calls `RaftNode::tick()`, handles peer messages and writes election state through `RaftStore` on the same thread. It waits on a condition variable until the deadline, a network handoff or shutdown. [Timing and handoff decisions](DESIGN_DECISIONS.md#separate-tick-and-peer-inputs) · [Implementation status](LIMITATIONS.md)
 
-The loop releases the mutex before running a handler, so a network worker can offer a message during a SQLite write. For example, a worker can offer a vote request through `handOffPeerEvent()`. Once the loop takes the handler, the worker can collect the next message. The handler must own its request and call `RaftNode::handleRequestVote()` on the loop thread. It can start sending the reply once the node returns its decision.
+The loop releases the mutex before running a handler, so a network worker can offer a message during a SQLite write. For example, a worker can offer a vote request through `handOffPeerEvent()`. The handoff completes when the loop takes the handler. The handler must own its request and call `RaftNode::handleRequestVote()` on the loop thread. The server can reply once the node returns its decision.
 
 `stop()` wakes the loop and waiting network workers. Any handler already selected can finish. If a handler throws, the loop stops and propagates the exception to the server. The server must join the workers before destroying the loop.
 
