@@ -1,6 +1,9 @@
 #pragma once
 
+#include <array>
 #include <condition_variable>
+#include <cstddef>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <random>
@@ -9,26 +12,44 @@ class RaftNode;
 
 class RaftEventLoop {
 public:
-    using PeerEvent = std::function<void(RaftNode&)>;
+    using Handler = std::function<void(RaftNode&)>;
+    enum class Admission { Accepted, Full, Stopped };
+    enum class Input { Request, VoteReply, HeartbeatReply };
 
-    explicit RaftEventLoop(RaftNode& node);
+    explicit RaftEventLoop(std::size_t requestLimit);
 
-    // A network worker waits until the loop takes the event or stops.
-    // Acceptance does not mean the RPC has completed.
-    bool handOffPeerEvent(PeerEvent event);
+    Admission postRequest(int peerId, Handler handle, std::function<void()> cancel);
 
-    // Run on one thread. Stop and join all workers before destroying the loop.
-    void run();
+    // Reserve before issuing an RPC. Every completion, including a timeout,
+    // must return its slot through postReply.
+    bool reserveReply(int peerId, Input input);
+    void postReply(int peerId, Input input, Handler handle);
+
+    void run(RaftNode& node);
     void stop();
 
 private:
-    RaftNode& node;
-    std::mt19937 randomEngine{std::random_device{}()};
+    struct Event {
+        int peerId;
+        Input input;
+        Handler handle;
+        std::function<void()> cancel;
+    };
 
+    struct Pending {
+        std::size_t requests = 0;
+        std::size_t votes = 0;
+        std::size_t heartbeats = 0;
+    };
+
+    std::size_t& pendingCount(int peerId, Input input);
+    void dispatch(RaftNode& node);
+
+    const std::size_t requestLimit;
+    std::mt19937 randomEngine{std::random_device{}()};
     std::mutex mutex;
     std::condition_variable workAvailable;
-    std::condition_variable handoffChanged;
-    // The offering worker owns the event until the consumer moves it out.
-    PeerEvent* offeredPeerEvent = nullptr;
+    std::deque<Event> events;
+    std::array<Pending, 3> pending{};
     bool stopped = false;
 };

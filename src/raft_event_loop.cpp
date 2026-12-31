@@ -6,72 +6,102 @@
 #include <stdexcept>
 #include <utility>
 
-RaftEventLoop::RaftEventLoop(RaftNode& node) : node(node) {}
+RaftEventLoop::RaftEventLoop(std::size_t requestLimit) : requestLimit(requestLimit) {}
 
-bool RaftEventLoop::handOffPeerEvent(PeerEvent event) {
-    if (!event) {
-        throw std::invalid_argument("A peer event needs a handler");
+std::size_t& RaftEventLoop::pendingCount(int peerId, Input input) {
+    auto& peer = pending.at(peerId - 1);
+    switch (input) {
+    case Input::Request: return peer.requests;
+    case Input::VoteReply: return peer.votes;
+    case Input::HeartbeatReply: return peer.heartbeats;
     }
+    throw std::logic_error("Unknown Raft event");
+}
 
-    std::unique_lock lock(mutex);
-    handoffChanged.wait(lock, [&] { return stopped || !offeredPeerEvent; });
+RaftEventLoop::Admission RaftEventLoop::postRequest(
+    int peerId, Handler handle, std::function<void()> cancel) {
+    std::lock_guard lock(mutex);
     if (stopped) {
-        return false;
+        return Admission::Stopped;
     }
-
-    offeredPeerEvent = &event;
+    auto& count = pendingCount(peerId, Input::Request);
+    if (count >= requestLimit) {
+        return Admission::Full;
+    }
+    events.push_back({peerId, Input::Request, std::move(handle), std::move(cancel)});
+    ++count;
     workAvailable.notify_one();
-    handoffChanged.wait(lock, [&] { return stopped || offeredPeerEvent != &event; });
-    if (offeredPeerEvent == &event) {
-        offeredPeerEvent = nullptr;
+    return Admission::Accepted;
+}
+
+bool RaftEventLoop::reserveReply(int peerId, Input input) {
+    std::lock_guard lock(mutex);
+    // A slow heartbeat must not use the last slot for a new election.
+    auto& count = pendingCount(peerId, input);
+    if (stopped || count >= requestLimit) {
         return false;
     }
+    ++count;
     return true;
 }
 
-void RaftEventLoop::run() {
+void RaftEventLoop::postReply(int peerId, Input input, Handler handle) {
+    std::lock_guard lock(mutex);
+    if (!stopped) {
+        events.push_back({peerId, input, std::move(handle), {}});
+        workAvailable.notify_one();
+    }
+}
+
+void RaftEventLoop::run(RaftNode& node) {
+    try {
+        dispatch(node);
+    } catch (...) {
+        stop();
+        throw;
+    }
+}
+
+void RaftEventLoop::dispatch(RaftNode& node) {
     using Clock = std::chrono::steady_clock;
     auto nextTick = Clock::now() + RaftNode::tickInterval;
     std::bernoulli_distribution chooseTick(0.5);
     while (true) {
         std::unique_lock lock(mutex);
-        workAvailable.wait_until(lock, nextTick, [&] { return stopped || offeredPeerEvent; });
+        workAvailable.wait_until(lock, nextTick, [&] { return stopped || !events.empty(); });
         if (stopped) {
             return;
         }
 
         const auto now = Clock::now();
-        PeerEvent event;
-        if (now >= nextTick && (!offeredPeerEvent || chooseTick(randomEngine))) {
+        if (now >= nextTick && (events.empty() || chooseTick(randomEngine))) {
             // Deliver one overdue tick and keep the original cadence after a stall.
             const auto missedIntervals = (now - nextTick) / RaftNode::tickInterval;
             nextTick += (missedIntervals + 1) * RaftNode::tickInterval;
-        } else {
-            event = std::move(*offeredPeerEvent);
-            offeredPeerEvent = nullptr;
-            handoffChanged.notify_all();
+            lock.unlock();
+            node.tick();
+            continue;
         }
-        lock.unlock();
 
-        try {
-            if (event) {
-                event(node);
-            } else {
-                node.tick();
-            }
-        } catch (...) {
-            // A failed save must stop dispatch and release waiting workers.
-            stop();
-            throw;
-        }
+        auto event = std::move(events.front());
+        events.pop_front();
+        --pendingCount(event.peerId, event.input);
+        lock.unlock();
+        event.handle(node);
     }
 }
 
 void RaftEventLoop::stop() {
+    std::deque<Event> abandoned;
     {
         std::lock_guard lock(mutex);
         stopped = true;
+        abandoned.swap(events);
     }
     workAvailable.notify_one();
-    handoffChanged.notify_all();
+    for (auto& event : abandoned) {
+        if (event.cancel) {
+            event.cancel();
+        }
+    }
 }
