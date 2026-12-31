@@ -3,8 +3,20 @@
 #include "raft_node.hpp"
 
 #include <chrono>
+#include <iostream>
 #include <stdexcept>
 #include <utility>
+
+namespace {
+const char* roleName(Role role) {
+    switch (role) {
+    case Role::Follower: return "follower";
+    case Role::Candidate: return "candidate";
+    case Role::Leader: return "leader";
+    }
+    throw std::logic_error("Unknown Raft role");
+}
+} // namespace
 
 RaftEventLoop::RaftEventLoop(std::size_t requestLimit) : requestLimit(requestLimit) {}
 
@@ -66,7 +78,15 @@ void RaftEventLoop::dispatch(RaftNode& node) {
     using Clock = std::chrono::steady_clock;
     auto nextTick = Clock::now() + RaftNode::tickInterval;
     std::bernoulli_distribution chooseTick(0.5);
+    auto lastRole = node.currentRole();
+    std::int64_t lastTerm = -1;
     while (true) {
+        if (lastRole != node.currentRole() || lastTerm != node.currentTerm()) {
+            lastRole = node.currentRole();
+            lastTerm = node.currentTerm();
+            std::cout << "node=" << node.nodeId() << " term=" << lastTerm
+                      << " role=" << roleName(lastRole) << std::endl;
+        }
         std::unique_lock lock(mutex);
         workAvailable.wait_until(lock, nextTick, [&] { return stopped || !events.empty(); });
         if (stopped) {

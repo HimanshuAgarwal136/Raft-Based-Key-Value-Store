@@ -23,6 +23,10 @@ public:
 
     explicit RaftNode(int id, RaftStore& store, const ClusterConfig& config, PeerClient& peers);
 
+    Role currentRole() const { return role; }
+    std::int64_t currentTerm() const { return state.currentTerm; }
+    int nodeId() const { return id; }
+
     // Serialize calls with other node events. A storage error must stop the server.
     void tick();
     RequestVoteReply handleRequestVote(const RequestVoteRequest& request);
