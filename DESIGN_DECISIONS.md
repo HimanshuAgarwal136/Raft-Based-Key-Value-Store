@@ -65,3 +65,35 @@ After a stall, the loop delivers one overdue tick and skips to the first future 
 Pending vote requests, heartbeats and replies stay in the network layer. A worker offers one event and waits for the loop to take it. This keeps the peer backlog in one place and avoids maintaining a second synchronized FIFO inside Raft.
 
 When the deadline is due and a peer message is ready, the loop chooses either input with equal probability. A heartbeat can reset the election counter first, or the tick can trigger an election first.
+
+## Proposed peer communication for the full store
+
+The [current loop](src/raft_event_loop.cpp) uses the direct handoff above. The proposed change replaces the waiting worker and shared slot with a bounded queue of events owned by the loop. The goal is to keep communicating with a healthy majority when one peer falls behind. This design has yet to run in a cluster.
+
+```mermaid
+flowchart LR
+    In[Incoming RPC] --> Server[gRPC server callback]
+    Server --> Queue[Bounded event queue]
+    Queue --> Loop[Single Raft loop]
+    Loop -->|Finish incoming call| Reply[Reply to caller]
+    Loop -->|Start calls| Client[PeerClient]
+    Client --> A[Stub for A]
+    Client --> C[Stub for C]
+    A --> Done[Call completion callback]
+    C --> Done
+    Done --> Queue
+```
+
+The diagram shows node B. Each process serves the same two unary RPCs and reuses a channel and stub for each other member. gRPC schedules callbacks concurrently. Each callback posts a short event and returns promptly. A server call stays open until its handler finishes it. This requires tracking the lifetime of each call through cancellation and shutdown. [C++ callback API](https://grpc.io/docs/languages/cpp/callback/) · [gRPC performance guidance](https://grpc.io/docs/guides/performance/)
+
+For example, B saves its self-vote and asks A and C for votes in parallel. A's reply can give B a majority while C's call is pending. Each completion carries the peer ID and the original request context so the loop can distinguish a delayed reply from current work. Check a higher reply term first. A transport failure supplies no vote or replication acknowledgement. [Raft Figure 2 and §5.2](https://raft.github.io/raft.pdf#page=4)
+
+### Keeping work bounded
+
+- Limit pending work per peer by call count and bytes. Reserve capacity for the completion of each outgoing call before starting it. Release that capacity when the loop consumes the result, including failures. Give every call a [deadline](https://grpc.io/docs/guides/deadlines/).
+- When incoming capacity is exhausted, finish new calls with an explicit overload error. Keep room for election traffic and heartbeats during bulk catch-up. Give client operations their own admission limit so a burst of writes cannot fill the peer queue.
+- For replication, track each follower's progress in Raft. Send bounded batches from the durable log as capacity opens. A slow follower needs a position to resume from and a limit on outstanding data. Keeping a copy of every missed send in memory would let a partition exhaust the leader's memory.
+
+The loop still checks its clock between events and serializes state changes. A slow SQLite write can still delay ticks and decisions. Keep the durable write before the corresponding successful reply. Moving writes to another thread would require tracking which replies can safely leave after each write completes.
+
+Queue sizes, byte limits and deadlines need workload and latency measurements. The extra queue and call lifetime management buy explicit overload behavior and allow workers to serve other RPCs while a call waits for Raft.
