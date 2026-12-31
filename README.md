@@ -25,13 +25,22 @@ The first release will use fixed membership and bounded workloads. The log will 
 
 ## Local setup
 
-The build requires a C++20 compiler, CMake 3.20 or newer, Ninja, toml++ and SQLite 3.37 or newer. On Ubuntu, install the development libraries with `sudo apt install libtomlplusplus-dev libsqlite3-dev`. From the repository root, run
+The build requires a C++20 compiler, CMake 3.20 or newer, Ninja, toml++, SQLite 3.37 or newer, Protobuf and gRPC. On Ubuntu, install the dependencies with
+
+```sh
+sudo apt install g++ cmake ninja-build libtomlplusplus-dev libsqlite3-dev \
+    libgrpc++-dev libprotobuf-dev protobuf-compiler protobuf-compiler-grpc pkg-config
+```
+
+From the repository root, run
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
+
+The `raft_proto` target generates the C++ messages and gRPC interfaces from [raft.proto](src/raft.proto) in the build directory. Run `cmake --build build --target raft_proto` to rebuild just that library.
 
 To check a single node's configuration locally, run `./build/raft_config_check --id 1 --config raft.toml`.
 

@@ -8,6 +8,24 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(tomlplusplus CONFIG REQUIRED)
 find_package(SQLite3 3.37 REQUIRED)
 find_package(Threads REQUIRED)
+find_package(Protobuf REQUIRED)
+find_package(gRPC CONFIG REQUIRED)
+
+add_custom_command(
+    OUTPUT raft.pb.cc raft.pb.h raft.grpc.pb.cc raft.grpc.pb.h
+    COMMAND protobuf::protoc
+    ARGS --proto_path=${CMAKE_CURRENT_SOURCE_DIR}/src
+         --cpp_out=${CMAKE_CURRENT_BINARY_DIR}
+         --grpc_out=${CMAKE_CURRENT_BINARY_DIR}
+         --plugin=protoc-gen-grpc=$<TARGET_FILE:gRPC::grpc_cpp_plugin>
+         ${CMAKE_CURRENT_SOURCE_DIR}/src/raft.proto
+    DEPENDS src/raft.proto protobuf::protoc gRPC::grpc_cpp_plugin
+    VERBATIM
+)
+
+add_library(raft_proto raft.pb.cc raft.grpc.pb.cc)
+target_include_directories(raft_proto PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(raft_proto PUBLIC protobuf::libprotobuf gRPC::grpc++)
 
 add_library(raft_store src/raft_store.cpp)
 target_include_directories(raft_store PUBLIC src)

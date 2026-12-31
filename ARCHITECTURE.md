@@ -4,6 +4,12 @@
 
 Three independent C++20 processes will each own a Raft log, persistent term and vote, and an in-memory key-value map. The leader will replicate GET and PUT operations over gRPC. Each replica will apply committed operations in log order to reconstruct the same map.
 
+## Peer RPCs
+
+[`RaftPeer`](src/raft.proto) defines two unary RPCs. A candidate calls `RequestVote` to collect a vote. A leader calls `AppendEntries` to send a heartbeat. Each call has one request and one reply.
+
+The [build](CMakeLists.txt) generates the message classes, client stub and server interface in the `raft_proto` library. The election logic uses its own C++ structs so it can run independently of the transport. The planned network layer will convert between those structs and the generated classes.
+
 ## Dispatching events
 
 The server will run one [`RaftEventLoop`](src/raft_event_loop.hpp) per node. [`run()`](src/raft_event_loop.cpp) tracks the next 100 ms deadline, calls `RaftNode::tick()`, handles peer messages and writes election state through `RaftStore` on the same thread. It waits on a condition variable until the deadline, a network handoff or shutdown. [Timing and handoff decisions](DESIGN_DECISIONS.md#separate-tick-and-peer-inputs) · [Implementation status](LIMITATIONS.md)
