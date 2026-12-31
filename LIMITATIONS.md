@@ -1,8 +1,12 @@
 # Limitations
 
-The configuration library passed its [validation tests](TESTING.md#configuration-loader). All three [Compose services](TESTING.md#node-configuration-check) loaded their configuration and exited successfully. The checker opens no sockets. The node library builds with tick-driven elections, local handlers for vote and heartbeat requests and replies, and immediate and periodic heartbeat calls through the peer client interface.
+The three-node cluster runs elections and heartbeat-only AppendEntries. Each node persists its term and vote in SQLite. The initial Compose demonstration covered startup, stable leadership and replacement after a leader stop. Crash recovery, network partitions and behavior under sustained overload still need verification.
 
-The [event loop](src/raft_event_loop.cpp) builds with [100 ms deadlines](DESIGN_DECISIONS.md#separate-tick-and-peer-inputs) and direct peer handoff. Runtime scheduling and handoff remain unverified. The server still needs peer communication, startup and shutdown wiring, log storage and client operations.
+Peer RPCs use plaintext gRPC on a trusted local network. The receiver checks the claimed node ID against fixed membership. Peer authentication and encryption remain open. Synchronous disk writes can delay the Raft loop.
+
+## Implementing the store
+
+Voting assumes empty logs. Log freshness checks, replication, commitment, recovery of log entries and the client GET and PUT service are pending.
 
 ## First release
 
@@ -10,5 +14,3 @@ The [event loop](src/raft_event_loop.cpp) builds with [100 ms deadlines](DESIGN_
 - The log grows without compaction, so experiments need bounded workloads.
 - A lost PUT reply can leave the client uncertain whether the write committed. Automatic retries and request deduplication are deferred together.
 - Both GET and PUT require log replication. An isolated server cannot complete either operation alone.
-
-The SQLite election store compiles and links. The one-shot configuration checker does not access the database. Saving and recovering election state on disk and voting across a real process restart still need verification.

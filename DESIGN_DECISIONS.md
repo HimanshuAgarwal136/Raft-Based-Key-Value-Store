@@ -6,9 +6,9 @@ Two votes form a majority. With one server down, the remaining pair can still el
 
 ## Local cluster with Docker Compose
 
-Three services will run the same image with distinct node IDs. Service names give each process a stable address on the Compose network. A separate network interface per container lets us isolate a running leader and reconnect it later. All three nodes still share one physical host.
+Three services run the same image with distinct node IDs. Service names give each process a stable address on the Compose network. A separate network interface per container lets us isolate a running leader and reconnect it later. All three nodes still share one physical host.
 
-Automatic restarts will stay disabled so a terminated leader stays down while the remaining pair elects a replacement.
+Automatic restarts stay disabled so a terminated leader stays down while the remaining pair elects a replacement.
 
 ## Per-node storage
 
@@ -16,13 +16,13 @@ Stage 1 includes durable term and vote storage so a restarted node can honor a v
 
 Each service mounts a separate named volume at `/var/lib/raft`. Recreating a container with the same Compose project and volume preserves its files. The read-only configuration is shared, while each node owns its election state. Removing the volumes with `docker compose down -v` deletes that state.
 
-Each node will use SQLite at `/var/lib/raft/raft.db`. SQLite runs inside the node and handles atomic disk updates without a separate database service. It allows one writer per file. Each node owns its file and will serialize its own election updates. The log can later use a separate table in the same database.
+Each node uses SQLite at `/var/lib/raft/raft.db`. SQLite runs inside the node and handles atomic disk updates without a separate database service. It allows one writer per file. Each node owns its file and serializes its own election updates. The log can later use a separate table in the same database.
 
 ## Election write failures
 
 The [store](src/raft_store.cpp) retries a failed election save once immediately with the same term and vote. Each attempt prepares a fresh statement. This gives a temporary failure a chance to clear without classifying SQLite errors. A permanent error or a conflicting vote also incurs a second attempt. The conditional update enforces the voting rules on both attempts.
 
-If the second attempt fails, the store propagates the error. The planned server will withhold the reply while saving, serialize other Raft events behind the write, and log the error and exit on final failure. Compose leaves the failed node down until a manual restart.
+If the second attempt fails, the store propagates the error. The server waits for the save before replying. A final failure ends the loop and the server exits with an error. Compose leaves the failed node down until a manual restart.
 
 ## Shared configuration at startup
 
@@ -62,13 +62,11 @@ The loop uses `std::chrono::steady_clock` to set the first deadline one [tick in
 
 After a stall, the loop delivers one overdue tick and skips to the first future deadline on the original schedule. For example, if the next tick was due at 100 ms and a SQLite write finishes at 450 ms, the loop delivers one tick and schedules the next for 500 ms. This avoids replaying a backlog immediately after a fresh heartbeat. A stalled follower may take longer to detect a failed leader.
 
-Pending vote requests, heartbeats and replies stay in the network layer. A worker offers one event and waits for the loop to take it. This keeps the peer backlog in one place and avoids maintaining a second synchronized FIFO inside Raft.
-
 When the deadline is due and a peer message is ready, the loop chooses either input with equal probability. A heartbeat can reset the election counter first, or the tick can trigger an election first.
 
-## Proposed peer communication for the full store
+## Asynchronous peer communication
 
-The [current loop](src/raft_event_loop.cpp) uses the direct handoff above. The proposed change replaces the waiting worker and shared slot with a bounded queue of events owned by the loop. The goal is to keep communicating with a healthy majority when one peer falls behind. This design has yet to run in a cluster.
+The [loop](src/raft_event_loop.cpp) uses a bounded FIFO. The original single slot made each network worker wait for the Raft loop to take its event. A gRPC callback can now enqueue work and return while another peer waits for a disk write.
 
 ```mermaid
 flowchart LR
@@ -86,13 +84,13 @@ flowchart LR
 
 The diagram shows node B. Each process serves the same two unary RPCs and reuses a channel and stub for each other member. gRPC schedules callbacks concurrently. Each callback posts a short event and returns promptly. A server call stays open until its handler finishes it. This requires tracking the lifetime of each call through cancellation and shutdown. [C++ callback API](https://grpc.io/docs/languages/cpp/callback/) · [gRPC performance guidance](https://grpc.io/docs/guides/performance/)
 
-For example, B saves its self-vote and asks A and C for votes in parallel. A's reply can give B a majority while C's call is pending. Each completion carries the peer ID and the original request context so the loop can distinguish a delayed reply from current work. Check a higher reply term first. A transport failure supplies no vote or replication acknowledgement. [Raft Figure 2 and §5.2](https://raft.github.io/raft.pdf#page=4)
+For example, B saves its self-vote and asks A and C for votes in parallel. A's reply can give B a majority while C's call is pending. The client tracks the destination and campaign term for vote replies. Raft processes a higher reply term first. A transport failure supplies no vote or replication acknowledgement. [Raft Figure 2 and §5.2](https://raft.github.io/raft.pdf#page=4)
 
 ### Keeping work bounded
 
-- Limit pending work per peer by call count and bytes. Reserve capacity for the completion of each outgoing call before starting it. Release that capacity when the loop consumes the result, including failures. Give every call a [deadline](https://grpc.io/docs/guides/deadlines/).
-- When incoming capacity is exhausted, finish new calls with an explicit overload error. Keep room for election traffic and heartbeats during bulk catch-up. Give client operations their own admission limit so a burst of writes cannot fill the peer queue.
-- For replication, track each follower's progress in Raft. Send bounded batches from the durable log as capacity opens. A slow follower needs a position to resume from and a limit on outstanding data. Keeping a copy of every missed send in memory would let a partition exhaust the leader's memory.
+The [server](src/raft_server.cpp) limits each peer to eight queued incoming requests. A full queue returns an overload error. The client reserves eight slots per peer for vote results and eight for heartbeat results. Each reservation covers both the outstanding call and its pending result. If all slots for one kind are taken, Raft skips that send and can try again on its next round. Calls have a [500 ms deadline](https://grpc.io/docs/guides/deadlines/). Messages have a 64 KiB limit in both directions.
+
+These initial limits bound application work during elections. Replication will need bounded batches, a position for each follower to resume from and capacity for heartbeats during catch-up. Client operations will need their own admission limit.
 
 The loop still checks its clock between events and serializes state changes. A slow SQLite write can still delay ticks and decisions. Keep the durable write before the corresponding successful reply. Moving writes to another thread would require tracking which replies can safely leave after each write completes.
 

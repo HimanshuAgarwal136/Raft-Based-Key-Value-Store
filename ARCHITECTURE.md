@@ -8,25 +8,21 @@ Three independent C++20 processes will each own a Raft log, persistent term and 
 
 [`RaftPeer`](src/raft.proto) defines two unary RPCs. A candidate calls `RequestVote` to collect a vote. A leader calls `AppendEntries` to send a heartbeat. Each call has one request and one reply.
 
-The [build](CMakeLists.txt) generates the message classes, client stub and server interface in the `raft_proto` library. The election logic uses its own C++ structs so it can run independently of the transport. The planned network layer will convert between those structs and the generated classes.
+The [build](CMakeLists.txt) generates the message classes, client stub and server interface in the `raft_proto` library. The election logic uses its own C++ structs so it can run independently of the transport. [PeerService](src/peer_service.cpp) and [GrpcPeerClient](src/grpc_peer_client.cpp) translate between those structs and generated messages.
 
 ## Dispatching events
 
-Each node will use multiple network workers for incoming RPCs. While one worker waits for a vote decision, another can offer a heartbeat or vote request through the same handoff slot. Only the Raft loop updates election state.
+Each [server](src/raft_server.cpp) owns one [event loop](src/raft_event_loop.cpp). Concurrent gRPC callbacks post requests and completions into a bounded FIFO. Only the loop thread modifies Raft state. It waits on a condition variable until a message, the next tick or shutdown. It releases the queue mutex before each handler so callbacks can enqueue work during a SQLite write. See [tick scheduling](DESIGN_DECISIONS.md#separate-tick-and-peer-inputs).
 
-The server will run one [`RaftEventLoop`](src/raft_event_loop.hpp) per node. [`run()`](src/raft_event_loop.cpp) tracks the next 100 ms deadline, calls `RaftNode::tick()`, handles peer messages and writes election state through `RaftStore` on the same thread. It waits on a condition variable until the deadline, a network handoff or shutdown. [Timing and handoff decisions](DESIGN_DECISIONS.md#separate-tick-and-peer-inputs) · [Implementation status](LIMITATIONS.md)
+For example, a vote request stays open while the callback returns to gRPC. The loop checks cancellation, evaluates the request, persists any change to the term or vote, fills in the response and finishes the RPC. The server rejects excess requests from a peer with `RESOURCE_EXHAUSTED`.
 
-The loop releases the mutex before running a handler, so a network worker can offer a message during a SQLite write. For example, a worker can offer a vote request through `handOffPeerEvent()`. The handoff completes when the loop takes the handler. The handler must own its request and call `RaftNode::handleRequestVote()` on the loop thread. The server can reply once the node returns its decision.
-
-`stop()` wakes the loop and waiting network workers. Any handler already selected can finish. If a handler throws, the loop stops and propagates the exception to the server. The server must join the workers before destroying the loop.
+SIGINT and SIGTERM stop admission and wake the loop. Queued requests receive `UNAVAILABLE`. A selected handler can finish. A permanent storage error ends the loop and fails the affected RPC. On shutdown the process joins the loop, shuts down the server and drains outgoing calls before destroying the loop and store.
 
 ## Outgoing vote requests
 
-The server will own one [PeerClient](src/peer_client.hpp) and pass it to the node by reference. The client and store must both outlive the node.
+The server passes its [peer client](src/grpc_peer_client.cpp) to the Raft node by reference. The client reuses one channel and stub for each other node. After saving its self-vote, the candidate starts an asynchronous request to each peer. It can win with the first valid grant while the other call is still pending.
 
-[`RaftNode`](src/raft_node.cpp) chooses the recipients and calls `sendRequestVote` once per peer. Keeping the loop in the node lets it send the same vote request to both peers today and choose different log entries for each peer during replication.
-
-`PeerClient` takes a copy of each request and must return without waiting for a reply so a slow peer cannot delay the next send. The planned gRPC client will manage connections and timeouts. Pending replies will wait in the network layer until [handoff to the event loop](DESIGN_DECISIONS.md#separate-tick-and-peer-inputs). The loop will pass each vote reply and its peer ID to `RaftNode::handleRequestVoteReply`.
+Each outgoing call reserves space for its completion. The callback enqueues the result with the peer ID. The loop frees the reservation on dispatch, even on timeout. A failed call contributes no vote. A granted vote must match the original request term and the current campaign. [Capacity and deadlines](DESIGN_DECISIONS.md#keeping-work-bounded)
 
 ## Counting votes and becoming leader
 
@@ -48,7 +44,7 @@ In Stage 1, `handleAppendEntriesReply` only needs the reply term because all log
 
 ## Stage 1 election state
 
-Each server will own one [RaftNode](src/raft_node.hpp). Its role defaults to follower. The node keeps the election counter and timeout in memory. During a campaign, `votesReceived` tracks voter IDs so duplicate replies can count once. This set is separate from `votedFor`, which records the node's own vote.
+Each server owns one [RaftNode](src/raft_node.hpp). Its role defaults to follower. The node keeps the election counter and timeout in memory. During a campaign, `votesReceived` tracks voter IDs so duplicate replies can count once. This set is separate from `votedFor`, which records the node's own vote.
 
 When a follower or candidate reaches its timeout, [`startElection()`](src/raft_node.cpp) saves the next term and a self-vote together in SQLite. Only after that save succeeds does it become a candidate, replace the previous tally with its self-vote, reset the timer and request votes from both peers. If the candidate times out again, the same sequence starts a new term. Leaders ignore election timeouts.
 

@@ -2,7 +2,7 @@
 
 A three-node key-value store in C++20, with Raft implemented from scratch. The goal is to keep serving reads and writes when one server fails and recover acknowledged writes after a full cluster restart.
 
-**Status** — The configuration checker runs in three containers. The SQLite election store builds as a standalone library. The first election milestone is to run three processes over gRPC, elect a leader, terminate it, and observe the remaining pair elect a replacement.
+**Milestone 1 complete.** Three C++ servers elect a leader over gRPC and exchange heartbeats. In a live Docker Compose run, node 1 led term 1. After it stopped, nodes 2 and 3 elected node 2 in term 2. The next milestone adds log freshness checks to voting.
 
 ## Engineering journal
 
@@ -44,18 +44,26 @@ The `raft_proto` target generates the C++ messages and gRPC interfaces from [raf
 
 To check a single node's configuration locally, run `./build/raft_config_check --id 1 --config raft.toml`.
 
-## Three-node configuration check
+## Three-node election
 
-With Docker and Compose running, run these commands from the repository root.
+With Docker Compose running, build the shared image and start three servers on a private network.
 
 ```sh
 docker compose build node1
-docker compose up
-docker compose ps -a
-docker compose down
+docker compose up -d
+docker compose logs -f
 ```
 
-All three services use the image built by `node1`. Each reads the same read-only [raft.toml](raft.toml), prints its ID and peer address, and exits. Expect `node1:50051`, `node2:50052` and `node3:50053` in any order. These names resolve inside the Compose network. The check reads the addresses without opening any sockets.
+Each server reports its ID, term and role on startup and on transitions. Look for a candidate becoming leader and two followers in the same term. The leader sends heartbeats every 100 ms. The cluster uses plaintext gRPC on the Compose network. Each server stores its own term and vote in a separate SQLite volume.
+
+Press Ctrl+C to leave the log view. If node 2 won, use the following commands to watch the remaining pair elect a leader in a higher term. Substitute the elected service name for `node2`.
+
+```sh
+docker compose stop node2
+docker compose logs -f
+```
+
+Run `docker compose down` to stop the cluster and keep the election databases. The next startup loads the saved terms and votes.
 
 ## Planned failure tests
 
