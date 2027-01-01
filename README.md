@@ -15,7 +15,9 @@ A three-node key-value store in C++20, with Raft implemented from scratch. The g
 | [Benchmarks](BENCHMARKS.md) | Measurement methods and results |
 | [Limitations](LIMITATIONS.md) | Current capabilities and release boundaries |
 
-## Planned design
+## First-release design
+
+The [architecture](ARCHITECTURE.md#first-release-design) follows an operation from admission through durable replication, application and recovery. The [running implementation](ARCHITECTURE.md#running-election-implementation) covers elections and heartbeats.
 
 Each server will keep an in-memory key-value map and persist its current term, vote, and Raft log. Clients and servers will communicate over gRPC using Protocol Buffers.
 
@@ -38,6 +40,7 @@ From the repository root, run
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
 ctest --test-dir build --output-on-failure
+./build/raft_election_test
 ```
 
 The `raft_proto` target generates the C++ messages and gRPC interfaces from [raft.proto](src/raft.proto) in the build directory. Run `cmake --build build --target raft_proto` to rebuild just that library.

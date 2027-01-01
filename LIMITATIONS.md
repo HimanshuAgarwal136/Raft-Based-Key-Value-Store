@@ -2,7 +2,7 @@
 
 The three-node cluster runs elections and heartbeat-only AppendEntries. Each node persists its term and vote in SQLite. The initial Compose demonstration covered startup, stable leadership and replacement after a leader stop. Crash recovery, network partitions and behavior under sustained overload still need verification.
 
-Peer RPCs use plaintext gRPC on a trusted local network. The receiver checks the claimed node ID against fixed membership. Peer authentication and encryption remain open. Synchronous disk writes can delay the Raft loop.
+Peer RPCs use plaintext gRPC on a trusted local network. The receiver checks the claimed node ID against fixed membership. Peer authentication and encryption remain open. The loop checks a monotonic deadline after each event. A synchronous SQLite write can still delay that check and all incoming RPCs. The [ordered storage worker](ARCHITECTURE.md#disk-operations-and-ownership) is part of the replication design and has yet to be implemented.
 
 ## Implementing the store
 

@@ -26,43 +26,60 @@ If the second attempt fails, the store propagates the error. The server waits fo
 
 ## Shared configuration at startup
 
-Each process will receive its own integer ID at startup and read the same [raft.toml](raft.toml). Using IDs as TOML keys keeps addresses independent of file order. Each process will keep the parsed addresses and durations in memory to avoid reading a file on every timer reset. Changes take effect on restart.
+Each process receives its own integer ID at startup and reads the same [raft.toml](raft.toml). Using IDs as TOML keys keeps addresses independent of file order. Each process keeps the parsed addresses and durations in memory to avoid reading a file on every timer reset. Changes take effect on restart.
 
 The [configuration loader](src/cluster_config.cpp) requires IDs 1, 2 and 3 with distinct nonempty address strings. All three durations must be positive integer milliseconds. The heartbeat interval must be shorter than the minimum election timeout, and the minimum must be below the maximum. The loader throws on errors so startup can report the problem and exit before joining the cluster.
 
-Each follower or candidate draws a fresh election timeout on each reset. The node rounds both configured bounds up to whole ticks, then draws uniformly from the inclusive tick range. This gives every deadline the same chance and helps break repeated split votes. A restarted node starts as a follower with a fresh timeout.
+Each follower or candidate draws a fresh election timeout on each reset. The node draws uniformly from the inclusive range of integer milliseconds. This gives every deadline the same chance and helps break repeated split votes. A restarted node starts as a follower with a fresh timeout.
 
 ## First heartbeat after election
 
-The candidate starts a new term when it begins the election. Once it wins a majority, it becomes leader in that same term and immediately calls `sendAppendEntries` for each peer, as specified in [Raft Figure 2, Leaders](https://raft.github.io/raft.pdf#page=4). The [Stage 1 request](src/append_entries.hpp) carries only the leader ID and term because all logs are empty. The [local reply handler](ARCHITECTURE.md#heartbeat-replies) can process the returned term. Network delivery is pending.
+The candidate starts a new term when it begins the election. Once it wins a majority, it becomes leader in that same term and immediately calls `sendAppendEntries` for each peer, as specified in [Raft Figure 2, Leaders](https://raft.github.io/raft.pdf#page=4). The [Stage 1 request](src/append_entries.hpp) carries only the leader ID and term because all logs are empty. The [reply handler](ARCHITECTURE.md#heartbeat-replies) receives the sending term and peer identity along with the gRPC outcome on success.
 
-## Periodic ticks for Raft timers
+## Monotonic deadlines
 
-Each call to [`RaftNode::tick()`](src/raft_node.cpp) represents 100 ms. The [cluster configuration](raft.toml) uses a heartbeat every tick and an election threshold of 10 through 19 ticks (1,000–1,900 ms). These match [etcd's default timing](https://github.com/etcd-io/etcd/blob/v3.7.5/server/embed/config.go#L486-L487) and [Raft's randomized threshold](https://github.com/etcd-io/raft/blob/v3.7.0/raft.go#L1934-L1943). With timely dispatch, the loop processes 10 ticks per second. The longer timeout gives a busy follower more time to hear from its leader and delays failover when the leader dies.
+Each node needs one active deadline. Followers and candidates wait for an election. Leaders wait for a heartbeat. The [node](src/raft_node.cpp) schedules the deadline on a local monotonic clock. Nothing compares times between machines. The [loop](src/raft_event_loop.cpp) blocks on a condition variable until that deadline, a queued event or shutdown. There is no ticker thread, idle polling or tick queue.
 
-A candidate can accumulate ticks while waiting for votes. On winning, it resets the election counter to zero once. The leader branch of `tick()` returns before that counter can advance. Only the heartbeat counter advances while the node leads. It resets after each round of sends to both peers.
+The previous 100 ms counter rounded configured times and counted a long stall as one tick. For example, if 600 ms remained before an election and the loop stalled for 800 ms, counting one tick would still leave five ticks to wait. With a deadline, the election is already due on return. Handling it starts just one campaign. A late leader sends one round and schedules the next relative to the actual send. This avoids bursts at the cost of shifting the heartbeat schedule after a stall.
 
-The election counter starts at zero on startup and when a tick triggers an election. A vote grant or an accepted heartbeat resets it to -1 because either can fall between ticks. The next tick brings the counter to zero. With evenly spaced ticks, this avoids counting a partial interval as a full one at the cost of up to 100 ms of extra waiting.
+The [defaults](raft.toml) remain 100 ms between heartbeat rounds and 1,000–1,900 ms until an election. A valid heartbeat or granted vote starts a full new interval. A denial or stale heartbeat leaves the deadline alone. If a peer event and timeout are both ready, the existing random tie-break gives each an equal chance. After an event the loop reads the current deadline again. Selecting a valid heartbeat first can therefore supersede an overdue election. Random selection gives no strict bound on scheduling delay.
 
 ## Reads and writes share the log
 
 A disconnected leader may still believe it leads an older term. A local read could miss a write the connected majority already acknowledged. Ordering GET and PUT through the log lets both use the same commitment rule. Each read adds network traffic and grows the log.
 
+## Client routing under discussion
+
+The leader orders every GET and PUT. The open question is how a call reaches that leader and which process owes the client a reply. Assume A leads, B receives a client request and C is healthy.
+
+| Route | What happens | Cost and failure behavior |
+| --- | --- | --- |
+| Reject without a hint | B refuses before admission. The client tries configured endpoints. | Smallest server API. More failed attempts, especially during elections. |
+| Leader hint and a client cache (recommended) | B refuses before admission and identifies A if known. The client sends to A and remembers it. | Direct calls in steady state. Clients handle stale hints, unknown leaders and deadlines. |
+| Explicit discovery | The client asks for the leader before sending an operation. | Useful for bootstrapping. Adds a round trip on discovery and leadership can change immediately afterward. |
+| One-hop proxy | B keeps the RPC open and calls A's client service. A replies through B. | Clients can use any node. B retains two call contexts. A lost response on either hop can leave a committed PUT uncertain. Prevent loops and propagate deadlines. |
+| Forward a Raft proposal | B sends a proposal to A and waits until B applies the committed entry. | Any member can receive calls. Requires origin and request correlation, bounded waiters and a path back through B's log. A and C can commit while B is slow. |
+| Leader-aware gateway | A separate service tracks the leader and routes calls. | Centralizes routing for multiple client languages. Adds a hop and another component to keep available. An ordinary round-robin balancer cannot identify the leader. |
+
+The [etcd Raft follower](https://github.com/etcd-io/raft/blob/v3.6.0/raft.go#L1628-L1640) can forward a proposal. The [originating server](https://github.com/etcd-io/etcd/blob/v3.6.5/server/etcdserver/v3_server.go#L717-L742) waits for the outcome. Its [linearizable reads](https://github.com/etcd-io/etcd/blob/v3.6.5/server/etcdserver/v3_server.go#L745-L801) use a confirmed read index and local application. This project orders GET through the log, so proposal forwarding here would also need to return the GET result at the exact index.
+
+For three known endpoints, a small client can cache an advisory leader ID and verify membership before using a hint. Clear stale hints on leadership changes. A follower that has never heard from a leader may have no hint. Bound discovery by a deadline and avoid redirect cycles. A definitive refusal before admission is distinct from an unknown outcome after submission. The first release leaves PUT resubmission to the caller.
+
+Do not broadcast a PUT to find the leader. Across a leadership change, two copies can enter the log with another client's write between them. Repeating `PUT(x,1)` after someone else's `PUT(x,2)` would restore the older value. Reads also need just one committed proposal each.
+
 ## Defer a general failure simulator and benchmarking
 
 The first release will focus on reproducible correctness tests for the three-node store. This keeps the election milestone focused on observable behavior. Reproducing unusual message orderings may take more manual work. Record the event sequences in [Testing](TESTING.md) so they can guide later simulator design.
 
-## One Raft event loop per node
+## One Raft owner and one ordered writer
 
-The [Raft event loop](src/raft_event_loop.cpp) owns each node's timing, role, term and votes. It handles one event at a time and calls SQLite synchronously. This keeps the vote decision and its durable write together. A slow write delays both messages and ticks.
+Concurrent clients should not compete with elections for the last place in a single queue. Keep bounded client admission separate from peer work. Limit outstanding uncommitted entries and bytes independently of live RPCs. Otherwise a partitioned leader can grow its log indefinitely as clients time out and free their request slots. A saturated leader must still process higher terms and replication results.
 
-## Separate tick and peer inputs
+The election implementation makes a synchronous SQLite call before a vote leaves the process. Doing that on every GET and PUT would also block heartbeats and replies behind each commit. A separate ticker could wake up during the write, but it could not make the blocked Raft owner process anything.
 
-The loop uses `std::chrono::steady_clock` to set the first deadline one [tick interval](src/raft_node.hpp) after `run()` starts. A timed condition-variable wait lets a network worker wake it early for a peer message. Processing a message preserves the deadline so a continuous stream of traffic cannot keep pushing the next tick into the future.
+The [full storage path](ARCHITECTURE.md#disk-operations-and-ownership) serializes immutable batches on one worker. A dedicated completion slot keeps disk outcomes independent of peer and client admission. One active write avoids concurrent suffix changes and out-of-order commits. Waiting for local durability before sending new entries sacrifices disk/network overlap and adds a disk wait to the replication path. It simplifies crash recovery and gives the leader a durable copy before counting itself. [Raft Figure 2](https://raft.github.io/raft.pdf#page=4)
 
-After a stall, the loop delivers one overdue tick and skips to the first future deadline on the original schedule. For example, if the next tick was due at 100 ms and a SQLite write finishes at 450 ms, the loop delivers one tick and schedules the next for 500 ms. This avoids replaying a backlog immediately after a fresh heartbeat. A stalled follower may take longer to detect a failed leader.
-
-When the deadline is due and a peer message is ready, the loop chooses either input with equal probability. A heartbeat can reset the election counter first, or the tick can trigger an election first.
+Keep application on the Raft thread in small batches. A GET or PUT uses the in-memory map and no external I/O. A separate application thread would require another ordered queue and a way to correlate results after leadership changes. Revisit this if measured application time delays peer work.
 
 ## Asynchronous peer communication
 
@@ -94,8 +111,6 @@ The [event loop](src/raft_event_loop.cpp) counts work by peer ID and message kin
 
 The [server](src/raft_server.cpp) limits each peer to eight queued incoming requests. A full queue returns an overload error. The client reserves eight slots per peer for vote results and eight for heartbeat results. Each reservation covers both the outstanding call and its pending result. If all slots for one kind are taken, Raft skips that send and can try again on its next round. Calls have a [500 ms deadline](https://grpc.io/docs/guides/deadlines/). Messages have a 64 KiB limit in both directions.
 
-These initial limits bound application work during elections. Replication will need bounded batches, a position for each follower to resume from and capacity for heartbeats during catch-up. Client operations will need their own admission limit.
+For replication, reserve separate capacity for control traffic and one data batch per follower. A lagging C cannot consume B's allowance. Keep asynchronous unary calls for independently bounded batches. A stream could amortize setup but would also need explicit reconnect, resumption and flow control. Each unary retry can start from the last confirmed match without trusting the outcome of a timed-out call.
 
-The loop still checks its clock between events and serializes state changes. A slow SQLite write can still delay ticks and decisions. Keep the durable write before the corresponding successful reply. Moving writes to another thread would require tracking which replies can safely leave after each write completes.
-
-Queue sizes, byte limits and deadlines need workload and latency measurements. The extra queue and call lifetime management buy explicit overload behavior and allow workers to serve other RPCs while a call waits for Raft.
+Queue sizes, byte limits, deadlines and the disk stall threshold need workload measurements. No performance comparison with another store has been established.
