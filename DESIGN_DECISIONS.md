@@ -88,6 +88,10 @@ For example, B saves its self-vote and asks A and C for votes in parallel. A's r
 
 ### Keeping work bounded
 
+An empty event queue can hide outstanding network work. For example, a leader can issue another heartbeat every 100 ms while a slow follower still owes it several replies. Each live call retains a context, a request and a response. Limiting only the queue length would leave that work outside the limit. Checking for room only after a call finishes could also force the node to discard a result carrying a higher term.
+
+The [event loop](src/raft_event_loop.cpp) counts work by peer ID and message kind. Before sending to node 1, node 2 increments the corresponding counter for node 1. The [completion callback](src/grpc_peer_client.cpp) appends a handler when the call ends. The counter stays charged until dispatch removes the event, including on timeout. An outstanding call leaves the FIFO free for results from node 3. Separate vote and heartbeat counters let a new election proceed even if heartbeat capacity is exhausted.
+
 The [server](src/raft_server.cpp) limits each peer to eight queued incoming requests. A full queue returns an overload error. The client reserves eight slots per peer for vote results and eight for heartbeat results. Each reservation covers both the outstanding call and its pending result. If all slots for one kind are taken, Raft skips that send and can try again on its next round. Calls have a [500 ms deadline](https://grpc.io/docs/guides/deadlines/). Messages have a 64 KiB limit in both directions.
 
 These initial limits bound application work during elections. Replication will need bounded batches, a position for each follower to resume from and capacity for heartbeats during catch-up. Client operations will need their own admission limit.
