@@ -6,7 +6,7 @@ Two votes form a majority. With one server down, the remaining pair can still el
 
 ## Local cluster with Docker Compose
 
-Three services run the same image with distinct node IDs. Service names give each process a stable address on the Compose network. A separate network interface per container lets us isolate a running leader and reconnect it later. All three nodes still share one physical host.
+Three services run the same image with distinct node IDs. Service names give each process a stable address on the Compose network. The current network is shared by all three servers. The [target layout](STORE_DESIGN.md#network-layout) adds a separate client network so cutting peer links leaves the client path intact. All three nodes still share one physical host.
 
 Automatic restarts stay disabled so a terminated leader stays down while the remaining pair elects a replacement.
 
@@ -16,7 +16,13 @@ Stage 1 includes durable term and vote storage so a restarted node can honor a v
 
 Each service mounts a separate named volume at `/var/lib/raft`. Recreating a container with the same Compose project and volume preserves its files. The read-only configuration is shared, while each node owns its election state. Removing the volumes with `docker compose down -v` deletes that state.
 
-Each node uses SQLite at `/var/lib/raft/raft.db`. SQLite runs inside the node and handles atomic disk updates without a separate database service. It allows one writer per file. Each node owns its file and serializes its own election updates. The log can later use a separate table in the same database.
+Each node uses SQLite at `/var/lib/raft/raft.db`. SQLite runs inside the node and handles atomic disk updates without a separate database service. It allows one writer per file. Each node owns its file and serializes its own election updates. The [target schema](STORE_DESIGN.md#storage-and-restart) keeps the log in the same database so a term change and suffix replacement can commit together.
+
+## Replication and recovery choices
+
+The [repair protocol](STORE_DESIGN.md#follower-repair) skips a conflicting term when possible. One-index backoff is simpler, but a long divergent suffix can require one round trip per entry. One active data batch per follower trades some throughput for a single unambiguous cursor. Independent control heartbeats keep a slow transfer from blocking leader contact.
+
+The [writer](STORE_DESIGN.md#one-transaction-at-a-time) distinguishes a confirmed rollback from an uncertain commit. Blindly repeating a deletion and append risks changing the log twice. Stop the affected node on ambiguity. A restart validates the actual durable state before rejoining. Missing volumes require operator intervention because a newly initialized voter could forget an earlier vote in the same term.
 
 ## Election write failures
 
@@ -42,7 +48,7 @@ Each node needs one active deadline. Followers and candidates wait for an electi
 
 The previous 100 ms counter rounded configured times and counted a long stall as one tick. For example, if 600 ms remained before an election and the loop stalled for 800 ms, counting one tick would still leave five ticks to wait. With a deadline, the election is already due on return. Handling it starts just one campaign. A late leader sends one round and schedules the next relative to the actual send. This avoids bursts at the cost of shifting the heartbeat schedule after a stall.
 
-The [defaults](raft.toml) remain 100 ms between heartbeat rounds and 1,000–1,900 ms until an election. A valid heartbeat or granted vote starts a full new interval. A denial or stale heartbeat leaves the deadline alone. If a peer event and timeout are both ready, the existing random tie-break gives each an equal chance. After an event the loop reads the current deadline again. Selecting a valid heartbeat first can therefore supersede an overdue election. Random selection gives no strict bound on scheduling delay.
+The [defaults](raft.toml) remain 100 ms between heartbeat rounds and 1,000–1,900 ms until an election. A valid heartbeat or granted vote starts a full new interval. A denial or stale heartbeat leaves the deadline alone. If a peer event and timeout are both ready, the existing random tie-break gives each an equal chance. After an event the loop reads the current deadline again. Selecting a valid heartbeat first can therefore supersede an overdue election. Random selection alone gives no strict bound on scheduling delay. The [full scheduler](STORE_DESIGN.md#initial-operating-limits) therefore allows at most one peer event before rechecking and servicing a still-due deadline.
 
 ## Reads and writes share the log
 
@@ -113,4 +119,4 @@ The [server](src/raft_server.cpp) limits each peer to eight queued incoming requ
 
 For replication, reserve separate capacity for control traffic and one data batch per follower. A lagging C cannot consume B's allowance. Keep asynchronous unary calls for independently bounded batches. A stream could amortize setup but would also need explicit reconnect, resumption and flow control. Each unary retry can start from the last confirmed match without trusting the outcome of a timed-out call.
 
-Queue sizes, byte limits, deadlines and the disk stall threshold need workload measurements. No performance comparison with another store has been established.
+The [initial limits](STORE_DESIGN.md#initial-operating-limits) leave encoding space inside the RPC limit and cap retained work per node. They still need validation under load. No performance comparison with another store has been established.

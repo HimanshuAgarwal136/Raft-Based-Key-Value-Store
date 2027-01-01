@@ -6,17 +6,16 @@ Three independent processes have fixed membership. Each owns a SQLite database, 
 
 ### Design status
 
-The [running election implementation](#running-election-implementation) covers the first milestone. The remaining rows describe the target system. They identify decisions that still need a concrete interface or operational policy.
+The [running election implementation](#running-election-implementation) covers the first milestone. The [first-release contracts](STORE_DESIGN.md) specify the remaining components. These are design decisions, with implementation and validation still ahead.
 
-| Area | Established design | Remaining design work |
-| --- | --- | --- |
-| [Voting and replication](#elections-and-replica-repair) | Compare last log term and index, repair conflicting suffixes and track each follower separately. | Define the log entry format, extended peer messages and how a rejection tells the leader where to retry. |
-| [Persistence](#disk-operations-and-ownership) | One ordered SQLite writer, one transaction in flight, durable acknowledgements. | Specify the log table, batch and completion records, and how to handle an uncertain transaction outcome before retrying a batch. |
-| [Commit and recovery](#restart-and-recovery) | Commit a current-term entry on a durable majority and replay only the committed prefix. | Define startup checks for a missing or inconsistent log and how a node reports recovery progress. |
-| [Client service](#client-routing) | Forward once to the leader, log GET and PUT, return the result at the originating member. | Define key and value encoding, missing-key and error responses, and how the origin avoids reusing request IDs across restarts. |
-| [Capacity](DESIGN_DECISIONS.md#keeping-work-bounded) | Keep elections and replication independent of client admission. Bound pending calls, uncommitted bytes and work per turn. | Set concrete limits and validate the timing assumptions under concurrent requests and slow storage. |
-
-The [five release scenarios](README.md#planned-failure-tests) also constrain deployment. In particular, a client must be able to reach the isolated former leader while that leader cannot reach either peer. The current [Compose file](compose.yaml) uses a single network. Disconnecting a container from its only network would leave the cause of a failed client call ambiguous. The client access path during a peer partition still needs to be specified.
+| Area | Target contract |
+| --- | --- |
+| [Client and forwarding](STORE_DESIGN.md#client-contract) | Binary keys and values, explicit missing-key result, one-hop forwarding and request IDs scoped to a member and boot. |
+| [Voting and replication](STORE_DESIGN.md#log-and-wire-format) | Persistent indexed commands, log freshness checks and per-follower repair using conflict hints. |
+| [Storage](STORE_DESIGN.md#storage-and-restart) | One ordered SQLite writer, atomic suffix replacement and no blind replay after an uncertain commit. |
+| [Recovery](STORE_DESIGN.md#recovery-sequence) | Validate identity and log integrity, then rebuild only the committed prefix. |
+| [Capacity](STORE_DESIGN.md#initial-operating-limits) | Bound bytes, operations and scheduling turns independently of the total stored log. |
+| [Deployment](STORE_DESIGN.md#network-layout) | Separate client and peer networks keep the isolated leader reachable from the client during a peer partition. |
 
 ### Inside one member
 
@@ -75,7 +74,7 @@ The example shows one possible delivery order. A sends to both peers independent
 ### Forwarding failures
 
 - Learn the leader from valid AppendEntries and clear stale leader information when changing terms or starting a campaign. A candidate or follower without a known leader returns `UNAVAILABLE` before submission. Only a leader can accept a forwarded proposal. A stale destination refuses it without forwarding again.
-- Keep the original deadline across forwarding and waiting for application. Hold the call asynchronously so the Raft loop can process the very messages needed to finish it. Keep forwarding capacity separate from vote and replication traffic.
+- Carry the remaining [client time budget](STORE_DESIGN.md#client-contract) through forwarding and waiting for application. Hold the call asynchronously so the Raft loop can process the very messages needed to finish it. Keep forwarding capacity separate from vote and replication traffic.
 - A term change alone does not establish whether a submitted operation committed. Never resubmit it automatically. A matching committed entry can still complete a live call in a later term. On cancellation, deadline expiry, shutdown or terminal failure, release the call exactly once. A late result cannot complete another call.
 - If B loses connectivity after forwarding, A and C can still commit the PUT. The caller may time out before B catches up. A missing response leaves the write outcome uncertain.
 
@@ -108,7 +107,7 @@ Use one outstanding SQLite transaction per node. Batch consecutive proposals wit
 1. Reserve a completion slot before submitting a write. Never let client or peer overload block delivery of that outcome. The loop sleeps until a deadline or work, including completions. Service completed writes first, then give peer events, expired deadlines, proposals and application batches bounded turns.
 2. Keep pending changes distinct from durable state. Defer decisions that need the pending result, including another election or a vote based on a changing log. Bound deferred work within the original admission budgets. Keep just one overdue timeout. Do not spin on an expired deadline while its action depends on disk.
 3. Observe a higher term immediately, stop leading and remember the highest term seen. Serialize its persistence after any active transaction. Recheck the role and term before releasing dependent actions. A late successful self-vote must never launch a superseded campaign. Fail obsolete RPCs without reporting undurable state.
-4. During a local proposal write, a leader can still send heartbeats referring only to its durable prefix and known commit point. If the outstanding write lasts a minimum election timeout, suspend new proposals and heartbeats so a stalled leader cannot indefinitely prevent replacement. Resume only after processing completion and rechecking term and role. This trades possible extra elections during long stalls for progress on the healthy pair.
+4. During a local proposal write, a leader can still send heartbeats referring only to its durable prefix and known commit point. If the outstanding write lasts a minimum election timeout, suspend new proposals and all AppendEntries sends so a stalled leader cannot indefinitely prevent replacement. Resume only after processing completion and rechecking term and role. This trades possible extra elections during long stalls for progress on the healthy pair.
 5. On a permanent write failure, stop admission, fail pending calls without acknowledging the change and terminate the affected server. During graceful shutdown, stop accepting work, finish or cancel retained calls exactly once and join the worker before destroying the store. Recover from the actual SQLite state on restart.
 
 The election-only implementation below still persists changes on the Raft thread. Introduce this worker with the first replicated entries. The timing change alone cannot make a blocking disk operation asynchronous.

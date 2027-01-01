@@ -9,7 +9,8 @@ A three-node key-value store in C++20, with Raft implemented from scratch. The g
 | Document | Contents |
 | --- | --- |
 | [Architecture](ARCHITECTURE.md) | Components and interactions |
-| [Design decisions](DESIGN_DECISIONS.md) | Alternatives, trade-offs and open questions |
+| [First-release contracts](STORE_DESIGN.md) | Client API, replication, storage, recovery, operating limits and network layout |
+| [Design decisions](DESIGN_DECISIONS.md) | Alternatives and trade-offs |
 | [Failures](FAILURES.md) | Reproductions, causes, fixes and regression tests |
 | [Testing](TESTING.md) | Election checklist and partition scenario |
 | [Benchmarks](BENCHMARKS.md) | Measurement methods and results |
