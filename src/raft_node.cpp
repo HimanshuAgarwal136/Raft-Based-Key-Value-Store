@@ -5,43 +5,42 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
-namespace {
-std::int64_t ticksFor(std::chrono::milliseconds duration) {
-    // Round positive durations up to a whole number of ticks.
-    return 1 + (duration.count() - 1) / RaftNode::tickInterval.count();
-}
-} // namespace
-
-RaftNode::RaftNode(int id, RaftStore& store, const ClusterConfig& config, PeerClient& peers)
+RaftNode::RaftNode(int id, RaftStore& store, const ClusterConfig& config, PeerClient& peers,
+                   Now now)
     : store(store), peers(peers), id(id), state(store.loadElectionState()),
-      electionTimeoutDistribution(ticksFor(config.electionTimeoutMin),
-                                  ticksFor(config.electionTimeoutMax)),
-      heartbeatIntervalTicks(ticksFor(config.heartbeatInterval)) {
+      electionTimeoutDistribution(config.electionTimeoutMin.count(),
+                                  config.electionTimeoutMax.count()),
+      heartbeatInterval(config.heartbeatInterval), now(std::move(now)) {
     for (const auto& node : config.nodes) {
         if (node.id != id) {
             peerIds.push_back(node.id);
         }
     }
-    resetElectionTimer(0);
+    resetElectionTimer();
 }
 
-void RaftNode::resetElectionTimer(int elapsedTicks) {
-    electionElapsedTicks = elapsedTicks;
-    electionTimeoutTicks = electionTimeoutDistribution(randomEngine);
+void RaftNode::scheduleAfter(std::chrono::milliseconds delay) {
+    const auto start = now();
+    const auto remaining = Clock::time_point::max() - start;
+    if (delay > std::chrono::duration_cast<std::chrono::milliseconds>(remaining)) {
+        throw std::overflow_error("Raft deadline exceeds the monotonic clock range");
+    }
+    deadline = start + delay;
 }
 
-void RaftNode::tick() {
-    if (role == Role::Leader) {
-        ++heartbeatElapsedTicks;
-        if (heartbeatElapsedTicks >= heartbeatIntervalTicks) {
-            sendHeartbeats();
-        }
+void RaftNode::resetElectionTimer() {
+    scheduleAfter(std::chrono::milliseconds{electionTimeoutDistribution(randomEngine)});
+}
+
+void RaftNode::handleTimeout() {
+    if (now() < deadline) {
         return;
     }
-
-    ++electionElapsedTicks;
-    if (electionElapsedTicks >= electionTimeoutTicks) {
+    if (role == Role::Leader) {
+        sendHeartbeats();
+    } else {
         startElection();
     }
 }
@@ -56,7 +55,7 @@ void RaftNode::startElection() {
     state = nextState;
     role = Role::Candidate;
     votesReceived = {id};
-    resetElectionTimer(0);
+    resetElectionTimer();
 
     const RequestVoteRequest request{id, state.currentTerm};
     for (int peerId : peerIds) {
@@ -86,8 +85,7 @@ RequestVoteReply RaftNode::handleRequestVote(const RequestVoteRequest& request) 
         votesReceived.clear();
     }
 
-    // The grant can fall between ticks. The next tick completes a partial interval.
-    resetElectionTimer(-1);
+    resetElectionTimer();
     return {state.currentTerm, true};
 }
 
@@ -98,7 +96,7 @@ void RaftNode::handleRequestVoteReply(int peerId, const RequestVoteReply& reply)
         becomeFollower(reply.term);
         if (wasLeader) {
             // A leader has no running election timer to resume.
-            resetElectionTimer(-1);
+            resetElectionTimer();
         }
         return;
     }
@@ -120,7 +118,6 @@ void RaftNode::handleRequestVoteReply(int peerId, const RequestVoteReply& reply)
 
 void RaftNode::becomeLeader() {
     role = Role::Leader;
-    electionElapsedTicks = 0;
     sendHeartbeats();
 }
 
@@ -129,7 +126,7 @@ void RaftNode::sendHeartbeats() {
     for (int peerId : peerIds) {
         peers.sendAppendEntries(peerId, heartbeat);
     }
-    heartbeatElapsedTicks = 0;
+    scheduleAfter(heartbeatInterval);
 }
 
 void RaftNode::becomeFollower(std::int64_t term) {
@@ -150,7 +147,7 @@ AppendEntriesReply RaftNode::handleAppendEntries(const AppendEntriesRequest& req
 
     // Stage 1 heartbeats always match the empty log.
     becomeFollower(request.term);
-    resetElectionTimer(-1);
+    resetElectionTimer();
     return {state.currentTerm, true};
 }
 
@@ -163,6 +160,6 @@ void RaftNode::handleAppendEntriesReply(const AppendEntriesReply& reply) {
     const bool wasLeader = role == Role::Leader;
     becomeFollower(reply.term);
     if (wasLeader) {
-        resetElectionTimer(-1);
+        resetElectionTimer();
     }
 }

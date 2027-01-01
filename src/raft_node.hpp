@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <random>
 #include <unordered_set>
 #include <vector>
@@ -19,23 +20,27 @@ enum class Role {
 
 class RaftNode {
 public:
-    static constexpr std::chrono::milliseconds tickInterval{100};
+    using Clock = std::chrono::steady_clock;
+    using Now = std::function<Clock::time_point()>;
 
-    explicit RaftNode(int id, RaftStore& store, const ClusterConfig& config, PeerClient& peers);
+    explicit RaftNode(int id, RaftStore& store, const ClusterConfig& config, PeerClient& peers,
+                      Now now = Clock::now);
 
     Role currentRole() const { return role; }
     std::int64_t currentTerm() const { return state.currentTerm; }
     int nodeId() const { return id; }
 
     // Serialize calls with other node events. A storage error must stop the server.
-    void tick();
+    Clock::time_point nextDeadline() const { return deadline; }
+    void handleTimeout();
     RequestVoteReply handleRequestVote(const RequestVoteRequest& request);
     void handleRequestVoteReply(int peerId, const RequestVoteReply& reply);
     AppendEntriesReply handleAppendEntries(const AppendEntriesRequest& request);
     void handleAppendEntriesReply(const AppendEntriesReply& reply);
 
 private:
-    void resetElectionTimer(int elapsedTicks);
+    void scheduleAfter(std::chrono::milliseconds delay);
+    void resetElectionTimer();
     void startElection();
     void becomeLeader();
     void sendHeartbeats();
@@ -50,8 +55,8 @@ private:
     std::unordered_set<int> votesReceived;
     std::mt19937 randomEngine{std::random_device{}()};
     std::uniform_int_distribution<std::int64_t> electionTimeoutDistribution;
-    std::int64_t electionElapsedTicks = 0;
-    std::int64_t electionTimeoutTicks = 0;
-    std::int64_t heartbeatElapsedTicks = 0;
-    const std::int64_t heartbeatIntervalTicks;
+    const std::chrono::milliseconds heartbeatInterval;
+    Now now;
+    // Election as a follower or candidate, heartbeat as a leader.
+    Clock::time_point deadline;
 };

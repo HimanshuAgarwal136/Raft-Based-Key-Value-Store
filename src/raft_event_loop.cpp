@@ -2,7 +2,6 @@
 
 #include "raft_node.hpp"
 
-#include <chrono>
 #include <iostream>
 #include <stdexcept>
 #include <utility>
@@ -75,9 +74,7 @@ void RaftEventLoop::run(RaftNode& node) {
 }
 
 void RaftEventLoop::dispatch(RaftNode& node) {
-    using Clock = std::chrono::steady_clock;
-    auto nextTick = Clock::now() + RaftNode::tickInterval;
-    std::bernoulli_distribution chooseTick(0.5);
+    std::bernoulli_distribution chooseTimeout(0.5);
     auto lastRole = node.currentRole();
     std::int64_t lastTerm = -1;
     while (true) {
@@ -87,19 +84,17 @@ void RaftEventLoop::dispatch(RaftNode& node) {
             std::cout << "node=" << node.nodeId() << " term=" << lastTerm
                       << " role=" << roleName(lastRole) << std::endl;
         }
+        const auto deadline = node.nextDeadline();
         std::unique_lock lock(mutex);
-        workAvailable.wait_until(lock, nextTick, [&] { return stopped || !events.empty(); });
+        workAvailable.wait_until(lock, deadline, [&] { return stopped || !events.empty(); });
         if (stopped) {
             return;
         }
 
-        const auto now = Clock::now();
-        if (now >= nextTick && (events.empty() || chooseTick(randomEngine))) {
-            // Deliver one overdue tick and keep the original cadence after a stall.
-            const auto missedIntervals = (now - nextTick) / RaftNode::tickInterval;
-            nextTick += (missedIntervals + 1) * RaftNode::tickInterval;
+        // Only the Raft thread can change the deadline. Re-read it after each event.
+        if (events.empty() || (RaftNode::Clock::now() >= deadline && chooseTimeout(randomEngine))) {
             lock.unlock();
-            node.tick();
+            node.handleTimeout();
             continue;
         }
 
