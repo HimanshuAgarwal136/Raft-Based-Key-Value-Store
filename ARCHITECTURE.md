@@ -4,6 +4,22 @@
 
 Three independent processes have fixed membership. Each owns a SQLite database, an in-memory log view and a key-value map. Two servers form a majority. Today only the election path, heartbeat RPCs and durable term and vote are running. The following design also covers replication, concurrent clients and restart.
 
+### Design status
+
+The [running election implementation](#running-election-implementation) covers the first milestone. The remaining rows describe the target system. They identify decisions that still need a concrete interface or operational policy.
+
+| Area | Established design | Remaining design work |
+| --- | --- | --- |
+| [Voting and replication](#elections-and-replica-repair) | Compare last log term and index, repair conflicting suffixes and track each follower separately. | Define the log entry format, extended peer messages and how a rejection tells the leader where to retry. |
+| [Persistence](#disk-operations-and-ownership) | One ordered SQLite writer, one transaction in flight, durable acknowledgements. | Specify the log table, batch and completion records, and how to handle an uncertain transaction outcome before retrying a batch. |
+| [Commit and recovery](#restart-and-recovery) | Commit a current-term entry on a durable majority and replay only the committed prefix. | Define startup checks for a missing or inconsistent log and how a node reports recovery progress. |
+| [Client service](#client-routing) | Forward once to the leader, log GET and PUT, return the result at the originating member. | Define key and value encoding, missing-key and error responses, and how the origin avoids reusing request IDs across restarts. |
+| [Capacity](DESIGN_DECISIONS.md#keeping-work-bounded) | Keep elections and replication independent of client admission. Bound pending calls, uncommitted bytes and work per turn. | Set concrete limits and validate the timing assumptions under concurrent requests and slow storage. |
+
+The [five release scenarios](README.md#planned-failure-tests) also constrain deployment. In particular, a client must be able to reach the isolated former leader while that leader cannot reach either peer. The current [Compose file](compose.yaml) uses a single network. Disconnecting a container from its only network would leave the cause of a failed client call ambiguous. The client access path during a peer partition still needs to be specified.
+
+### Inside one member
+
 ```mermaid
 flowchart LR
     C[Client GET / PUT] --> G[Client gRPC service]
