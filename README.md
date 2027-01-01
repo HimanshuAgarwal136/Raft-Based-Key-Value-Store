@@ -21,6 +21,8 @@ The [architecture](ARCHITECTURE.md#first-release-design) follows an operation fr
 
 Each server will keep an in-memory key-value map and persist its current term, vote, and Raft log. Clients and servers will communicate over gRPC using Protocol Buffers.
 
+Clients will be able to send GET or PUT to any member using a generated gRPC stub. A follower will [forward the proposal](ARCHITECTURE.md#client-routing) to the leader and return the result after applying the committed entry locally. Clients will need no leader cache.
+
 The leader will order both `GET` and `PUT` requests through the replicated log. Each server will apply committed operations in order. This lets reads follow the same consensus rules as writes, so an isolated leader cannot answer from a stale map.
 
 The first release will use fixed membership and bounded workloads. The log will grow without compaction. If a client loses a write response, the outcome may be uncertain. Automatic write retries and request deduplication are deferred together.

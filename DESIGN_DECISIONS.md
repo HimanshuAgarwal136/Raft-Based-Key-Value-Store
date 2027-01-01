@@ -48,22 +48,22 @@ The [defaults](raft.toml) remain 100 ms between heartbeat rounds and 1,000–1,9
 
 A disconnected leader may still believe it leads an older term. A local read could miss a write the connected majority already acknowledged. Ordering GET and PUT through the log lets both use the same commitment rule. Each read adds network traffic and grows the log.
 
-## Client routing under discussion
+## Server-side proposal forwarding
 
-The leader orders every GET and PUT. The open question is how a call reaches that leader and which process owes the client a reply. Assume A leads, B receives a client request and C is healthy.
+Applications can use ordinary generated gRPC stubs with any member, without maintaining a leader cache or handling redirects. The [receiving member](ARCHITECTURE.md#client-routing) owns the call through local application. This keeps routing in one server implementation across client languages. It costs an extra hop on a follower and can add catch-up time to the response. Assume A leads, B receives the request and C is healthy.
 
 | Route | What happens | Cost and failure behavior |
 | --- | --- | --- |
 | Reject without a hint | B refuses before admission. The client tries configured endpoints. | Smallest server API. More failed attempts, especially during elections. |
-| Leader hint and a client cache (recommended) | B refuses before admission and identifies A if known. The client sends to A and remembers it. | Direct calls in steady state. Clients handle stale hints, unknown leaders and deadlines. |
+| Leader hint and a client cache | B refuses before admission and identifies A if known. The client sends to A and remembers it. | Direct calls in steady state. Clients handle stale hints, unknown leaders and deadlines. |
 | Explicit discovery | The client asks for the leader before sending an operation. | Useful for bootstrapping. Adds a round trip on discovery and leadership can change immediately afterward. |
 | One-hop proxy | B keeps the RPC open and calls A's client service. A replies through B. | Clients can use any node. B retains two call contexts. A lost response on either hop can leave a committed PUT uncertain. Prevent loops and propagate deadlines. |
-| Forward a Raft proposal | B sends a proposal to A and waits until B applies the committed entry. | Any member can receive calls. Requires origin and request correlation, bounded waiters and a path back through B's log. A and C can commit while B is slow. |
+| **Forward a Raft proposal (selected)** | B sends a proposal to A and waits until B applies the committed entry. | Any member can receive calls. Requires origin and request correlation, bounded waiters and a path back through B's log. A and C can commit while B is slow. |
 | Leader-aware gateway | A separate service tracks the leader and routes calls. | Centralizes routing for multiple client languages. Adds a hop and another component to keep available. An ordinary round-robin balancer cannot identify the leader. |
 
-The [etcd Raft follower](https://github.com/etcd-io/raft/blob/v3.6.0/raft.go#L1628-L1640) can forward a proposal. The [originating server](https://github.com/etcd-io/etcd/blob/v3.6.5/server/etcdserver/v3_server.go#L717-L742) waits for the outcome. Its [linearizable reads](https://github.com/etcd-io/etcd/blob/v3.6.5/server/etcdserver/v3_server.go#L745-L801) use a confirmed read index and local application. This project orders GET through the log, so proposal forwarding here would also need to return the GET result at the exact index.
+The [etcd Raft follower](https://github.com/etcd-io/raft/blob/v3.6.0/raft.go#L1628-L1640) can forward a proposal. The [originating server](https://github.com/etcd-io/etcd/blob/v3.6.5/server/etcdserver/v3_server.go#L717-L742) waits for the outcome. Its [linearizable reads](https://github.com/etcd-io/etcd/blob/v3.6.5/server/etcdserver/v3_server.go#L745-L801) use a confirmed read index and local application. This project orders GET through the log, so the receiving server captures the GET result when it applies that exact entry.
 
-For three known endpoints, a small client can cache an advisory leader ID and verify membership before using a hint. Clear stale hints on leadership changes. A follower that has never heard from a leader may have no hint. Bound discovery by a deadline and avoid redirect cycles. A definitive refusal before admission is distinct from an unknown outcome after submission. The first release leaves PUT resubmission to the caller.
+Forwarding handles leader discovery inside the cluster. It cannot keep a client connected to a dead endpoint. The client still needs a reachable member and a deadline. A definitive refusal before admission is distinct from an unknown outcome after submission. The first release leaves PUT resubmission to the caller.
 
 Do not broadcast a PUT to find the leader. Across a leadership change, two copies can enter the log with another client's write between them. Repeating `PUT(x,1)` after someone else's `PUT(x,2)` would restore the older value. Reads also need just one committed proposal each.
 

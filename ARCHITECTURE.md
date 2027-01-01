@@ -22,15 +22,46 @@ flowchart LR
     R -->|peer replies after persistence| S
 ```
 
+### Client routing
+
+Every member exposes the same unary GET and PUT service. An application can use a generated gRPC stub against any reachable member. The member that receives the call owns the response. If it leads, it proposes the operation locally. A follower forwards the proposal once to its known leader. [Routing trade-offs](DESIGN_DECISIONS.md#server-side-proposal-forwarding)
+
+This example shows a PUT through B when A leads. A and C form the first durable majority. B can lag behind them.
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant B as B (follower)
+    participant A as A (leader)
+    participant C as C (follower)
+    Client->>B: PUT(x, 1)
+    B->>A: Forward proposal with origin and request ID
+    A-->>B: Accepted for processing
+    A->>A: Persist entry 42
+    A->>C: AppendEntries including entry 42
+    C-->>A: Stored through 42
+    A->>A: Commit through 42
+    A->>B: Replicate entry 42 and advertise commit through 42
+    B->>B: Persist and apply through 42
+    B-->>Client: PUT succeeded
+```
+
+The example shows one possible delivery order. A sends to both peers independently. B may receive the entry before it learns the commit point. Neither the forwarding acknowledgement nor receipt of an uncommitted entry completes the client call.
+
 ### From a client call to a result
 
-The diagram follows a call at the leader. [Routing a call received by a follower](DESIGN_DECISIONS.md#client-routing-under-discussion) remains open. The steps below use a leader-local waiter. Forwarding proposals would also need an identifier from the originating member so it could match a result before knowing the leader-assigned index.
-
-1. Admit concurrent calls within a client budget separate from peer traffic. Bound both bytes and outstanding operations, including requests already removed from the queue. Reject overload before proposing work. A follower cannot answer a GET from its local map.
-2. The leader assigns a log index and term. Associate the waiting RPC with **both** values. Reject any operation too large to replicate in a single legal message, including the Protobuf envelope. A later leader can replace an uncommitted entry at the same index.
+1. Admit calls under a client budget separate from elections and replication. Bound bytes and outstanding operations at both the receiving member and leader. Reject overload before admission. Include the routing metadata and Protobuf envelope when checking whether one operation can fit in a replication message.
+2. Before submitting, the receiving member registers the open RPC under an identifier unique across members and restarts. Carry that identifier in the proposal and replicated entry. The leader assigns the index and term. An index alone could match a replacement entry after a change of leader.
 3. Persist the entry locally and replicate it to the other nodes. Count only durable matches. The leader advances `commitIndex` by majority for an entry from its current term. This also commits the preceding prefix. A majority holding an older entry alone is insufficient. [Raft §5.4.2](https://raft.github.io/raft.pdf#page=9)
 4. Apply entries from `lastApplied + 1` through `commitIndex` in order. The Raft owner applies a bounded batch per turn, yielding to peers and timers between batches. Capture a GET result **at its log position**. For `PUT(x,1), GET(x), PUT(x,2)`, the GET returns 1 even if all three commit together.
-5. Complete a matching waiter once its entry has been applied. Cancellation, loss of leadership or shutdown releases the waiter without undoing the log entry. A lost reply can mean an unknown outcome. Do not automatically retry a PUT without request deduplication.
+5. Only the originating member completes the matching RPC, using the result it computed when applying that entry. Every member applies the entry even if no live call remains. The identifier connects one call to its result. A second client submission gets a new identifier and may execute again.
+
+### Forwarding failures
+
+- Learn the leader from valid AppendEntries and clear stale leader information when changing terms or starting a campaign. A candidate or follower without a known leader returns `UNAVAILABLE` before submission. Only a leader can accept a forwarded proposal. A stale destination refuses it without forwarding again.
+- Keep the original deadline across forwarding and waiting for application. Hold the call asynchronously so the Raft loop can process the very messages needed to finish it. Keep forwarding capacity separate from vote and replication traffic.
+- A term change alone does not establish whether a submitted operation committed. Never resubmit it automatically. A matching committed entry can still complete a live call in a later term. On cancellation, deadline expiry, shutdown or terminal failure, release the call exactly once. A late result cannot complete another call.
+- If B loses connectivity after forwarding, A and C can still commit the PUT. The caller may time out before B catches up. A missing response leaves the write outcome uncertain.
 
 An isolated former leader can still accept proposals until it hits a limit. It cannot commit those new proposals alone. Keeping client admission separate and servicing peer traffic between batches lets elections and replication continue when clients are busy.
 
