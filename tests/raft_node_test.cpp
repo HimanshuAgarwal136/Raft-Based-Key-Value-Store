@@ -188,7 +188,7 @@ void sameTermReplyKeepsHeartbeatSchedule() {
     b.winFirstElection();
     const auto deadline = b.node.nextDeadline();
     b.advanceTo(deadline - 1ms);
-    b.node.handleAppendEntriesReply({1, true});
+    b.node.handleAppendEntriesReply({3, 1, {1, true}});
     b.advanceTo(deadline);
     require(b.peers.heartbeatTargets.size() == 4, "Acknowledgment moved the heartbeat deadline");
 }
@@ -207,11 +207,11 @@ void higherTermVoteReplyStopsLeader() {
 void higherTermHeartbeatReplyStopsLeader() {
     NodeB b;
     b.winFirstElection();
-    b.node.handleAppendEntriesReply({.term = 2, .success = false});
+    b.node.handleAppendEntriesReply({3, 1, {.term = 2, .success = false}});
     const auto state = b.store.loadElectionState();
     require(state.currentTerm == 2 && !state.votedFor, "Heartbeat rejection did not advance the term");
 
-    b.node.handleAppendEntriesReply({.term = 1, .success = true});
+    b.node.handleAppendEntriesReply({1, 1, {.term = 1, .success = true}});
     b.checkElectionWindow();
     b.advanceTo(b.now + config.heartbeatInterval);
     require(b.peers.heartbeatTargets.size() == 2, "B kept leading after a newer heartbeat reply");
@@ -244,6 +244,22 @@ void heartbeatDisplacesOverdueElection() {
     b.node.handleTimeout();
     require(b.peers.voteTargets.empty(), "Superseded deadline started a campaign");
 }
+void onlyPeerRepliesCanAdvanceTerm() {
+    NodeB b;
+    b.winFirstElection();
+    b.node.handleAppendEntriesReply({2, 1, {7, false}});
+    b.node.handleRequestVoteReply(4, {7, false});
+    require(b.node.currentRole() == Role::Leader && b.node.currentTerm() == 1,
+            "Self or unknown peer changed the term");
+    b.node.handleAppendEntriesReply({3, 1, {2, false}});
+    b.expire();
+    b.node.handleRequestVoteReply(1, {3, true});
+    require(b.node.currentRole() == Role::Leader && b.node.currentTerm() == 3,
+            "Expected a new campaign to succeed");
+    b.node.handleAppendEntriesReply({1, 1, {4, false}});
+    require(b.node.currentRole() == Role::Follower && b.node.currentTerm() == 4,
+            "An old request hid a newer reply term");
+}
 } // namespace
 
 int main() {
@@ -262,6 +278,7 @@ int main() {
         higherTermHeartbeatReplyStopsLeader();
         overdueDeadlineFiresOnce();
         heartbeatDisplacesOverdueElection();
+        onlyPeerRepliesCanAdvanceTerm();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

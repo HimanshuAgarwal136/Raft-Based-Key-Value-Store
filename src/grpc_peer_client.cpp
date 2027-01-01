@@ -90,7 +90,7 @@ void GrpcPeerClient::sendAppendEntries(int peerId, AppendEntriesRequest request)
         [](Stub& stub, auto& call, auto done) {
             stub.async()->AppendEntries(&call.context, &call.request, &call.reply, std::move(done));
         },
-        [](RaftNode& node, const auto& reply) {
-            node.handleAppendEntriesReply({reply.term(), reply.success()});
+        [peerId, term = request.term](RaftNode& node, const auto& reply) {
+            node.handleAppendEntriesReply({peerId, term, {reply.term(), reply.success()}});
         });
 }

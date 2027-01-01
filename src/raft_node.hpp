@@ -36,9 +36,10 @@ public:
     RequestVoteReply handleRequestVote(const RequestVoteRequest& request);
     void handleRequestVoteReply(int peerId, const RequestVoteReply& reply);
     AppendEntriesReply handleAppendEntries(const AppendEntriesRequest& request);
-    void handleAppendEntriesReply(const AppendEntriesReply& reply);
+    void handleAppendEntriesReply(const AppendEntriesResult& result);
 
 private:
+    bool isPeer(int peerId) const;
     void scheduleAfter(std::chrono::milliseconds delay);
     void resetElectionTimer();
     void startElection();

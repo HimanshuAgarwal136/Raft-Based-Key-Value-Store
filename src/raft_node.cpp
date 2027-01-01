@@ -89,7 +89,15 @@ RequestVoteReply RaftNode::handleRequestVote(const RequestVoteRequest& request) 
     return {state.currentTerm, true};
 }
 
+bool RaftNode::isPeer(int peerId) const {
+    return std::ranges::find(peerIds, peerId) != peerIds.end();
+}
+
 void RaftNode::handleRequestVoteReply(int peerId, const RequestVoteReply& reply) {
+    if (!isPeer(peerId)) {
+        return;
+    }
+
     // Even a reply that arrives after we won can reveal a newer term.
     if (reply.term > state.currentTerm) {
         const bool wasLeader = role == Role::Leader;
@@ -102,10 +110,6 @@ void RaftNode::handleRequestVoteReply(int peerId, const RequestVoteReply& reply)
     }
 
     if (role != Role::Candidate || reply.term != state.currentTerm || !reply.voteGranted) {
-        return;
-    }
-
-    if (std::ranges::find(peerIds, peerId) == peerIds.end()) {
         return;
     }
 
@@ -151,14 +155,15 @@ AppendEntriesReply RaftNode::handleAppendEntries(const AppendEntriesRequest& req
     return {state.currentTerm, true};
 }
 
-void RaftNode::handleAppendEntriesReply(const AppendEntriesReply& reply) {
-    // Stage 1 has no log replication progress to track.
-    if (reply.term <= state.currentTerm) {
+void RaftNode::handleAppendEntriesReply(const AppendEntriesResult& result) {
+    // An old call can still discover a higher term. Its sending term will matter
+    // for replication progress, never for deciding whether to step down.
+    if (!isPeer(result.peerId) || result.reply.term <= state.currentTerm) {
         return;
     }
 
     const bool wasLeader = role == Role::Leader;
-    becomeFollower(reply.term);
+    becomeFollower(result.reply.term);
     if (wasLeader) {
         resetElectionTimer();
     }

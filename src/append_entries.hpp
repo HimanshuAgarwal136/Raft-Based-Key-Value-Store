@@ -12,3 +12,10 @@ struct AppendEntriesReply {
     std::int64_t term;
     bool success;
 };
+
+// Local call context. Only the reply travels back on the wire.
+struct AppendEntriesResult {
+    int peerId;
+    std::int64_t requestTerm;
+    AppendEntriesReply reply;
+};
